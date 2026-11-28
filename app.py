@@ -407,7 +407,7 @@ if system_mode != "On-Grid (No Battery)" and check_all_active_peak:
     actual_hours_covered = (usable_batt_kwh / all_active_avg_kw) if all_active_avg_kw > 0 else 0.0
 
 st.markdown("**All-Active Loads & Storage Duration Check**")
-     if system_mode != "On-Grid (No Battery)" and check_all_active_peak:
+if system_mode != "On-Grid (No Battery)" and check_all_active_peak:
     usable_batt_kwh = installed_kwh * dod * batt_eff
     all_active_running_kw = (active["Qty"] * active["Power (W)"]).sum() / 1000.0 if not active.empty else 0.0
     all_active_avg_kw = all_active_running_kw * diversity
