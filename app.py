@@ -12,6 +12,7 @@ from engine import (
     evaluate_mppt_table,
     evaluate_scenario,
     get_default_meters,
+    get_default_meters_for_template,
     load_catalog_data,
     suggest_stringing,
 )
@@ -21,6 +22,7 @@ st.set_page_config(page_title="Modular Solar PV, Scenario Comparison & Load Bala
 CATALOG_PATH = Path(__file__).parent / "data" / "catalog.json"
 catalog = load_catalog_data(CATALOG_PATH)
 
+building_templates = catalog.get("building_templates", {})
 default_appliances_df = pd.DataFrame(catalog.get("appliances", []))
 panel_presets = catalog.get("panels", [])
 inverter_presets = catalog.get("inverters", [])
@@ -29,6 +31,15 @@ battery_presets = catalog.get("batteries", [])
 panel_map = {p["name"]: p for p in panel_presets}
 inv_map = {i["name"]: i for i in inverter_presets}
 batt_map = {b["name"]: b for b in battery_presets}
+
+if "loads_df" not in st.session_state:
+    st.session_state["loads_df"] = default_appliances_df.copy()
+if "meters_df" not in st.session_state:
+    st.session_state["meters_df"] = get_default_meters().copy()
+if "loads_editor_ver" not in st.session_state:
+    st.session_state["loads_editor_ver"] = 0
+if "meters_editor_ver" not in st.session_state:
+    st.session_state["meters_editor_ver"] = 0
 
 st.title("Modular Solar PV, Pin/Lock, Scenario Comparison & Load Balancer")
 
@@ -138,12 +149,41 @@ with st.sidebar:
         monthly_bill_kwh = st.number_input("Monthly Bill (kWh)", min_value=0.0, value=900.0, step=50.0)
         safety_margin = st.slider("Design Safety Margin", 1.00, 1.40, 1.15, 0.05)
 
+tpl_keys = list(building_templates.keys()) if building_templates else ["luxury_villa", "standard_house"]
+tpl_labels = {
+    k: building_templates[k].get("label", k) if k in building_templates else k
+    for k in tpl_keys
+}
+
+tpl_col1, tpl_col2, tpl_col3 = st.columns([1.8, 0.8, 0.9])
+with tpl_col1:
+    selected_tpl = st.selectbox(
+        "Building Preset Template",
+        options=tpl_keys,
+        format_func=lambda k: tpl_labels.get(k, k),
+    )
+with tpl_col2:
+    st.write("")
+    if st.button("Apply Load Template", use_container_width=True):
+        tpl_apps = building_templates.get(selected_tpl, {}).get("appliances", [])
+        if tpl_apps:
+            st.session_state["loads_df"] = pd.DataFrame(tpl_apps).copy()
+            st.session_state["loads_editor_ver"] += 1
+            st.rerun()
+with tpl_col3:
+    st.write("")
+    if st.button("Apply 4-Meter Villa Preset", use_container_width=True):
+        st.session_state["meters_df"] = get_default_meters_for_template("luxury_villa").copy()
+        st.session_state["meters_editor_ver"] += 1
+        st.rerun()
+
 col_loads, col_meters = st.columns([1.9, 1.0])
 
 with col_meters:
     st.subheader("2. Meters & ATS Setup")
     edited_meters = st.data_editor(
-        get_default_meters(),
+        st.session_state["meters_df"],
+        key=f"meters_editor_{st.session_state['meters_editor_ver']}",
         num_rows="dynamic",
         use_container_width=True,
         column_config={
@@ -164,7 +204,8 @@ phase_choices = ["Auto", "R", "S", "T", "L"]
 with col_loads:
     st.subheader("1. Appliances, Pin/Lock & Custom Loads")
     edited_loads = st.data_editor(
-        default_appliances_df,
+        st.session_state["loads_df"],
+        key=f"loads_editor_{st.session_state['loads_editor_ver']}",
         num_rows="dynamic",
         use_container_width=True,
         column_config={
