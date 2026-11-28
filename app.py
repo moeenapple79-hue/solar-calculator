@@ -149,7 +149,7 @@ with st.sidebar:
         monthly_bill_kwh = st.number_input("Monthly Bill (kWh)", min_value=0.0, value=900.0, step=50.0)
         safety_margin = st.slider("Design Safety Margin", 1.00, 1.40, 1.15, 0.05)
 
-tpl_keys = list(building_templates.keys()) if building_templates else ["luxury_villa", "standard_house"]
+tpl_keys = list(building_templates.keys()) if building_templates else ["villa", "standard_house"]
 tpl_labels = {
     k: building_templates[k].get("label", k) if k in building_templates else k
     for k in tpl_keys
@@ -173,7 +173,7 @@ with tpl_col2:
 with tpl_col3:
     st.write("")
     if st.button("Apply 4-Meter Villa Preset", use_container_width=True):
-        st.session_state["meters_df"] = get_default_meters_for_template("luxury_villa").copy()
+        st.session_state["meters_df"] = get_default_meters_for_template("villa").copy()
         st.session_state["meters_editor_ver"] += 1
         st.rerun()
 
