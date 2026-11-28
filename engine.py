@@ -1178,3 +1178,13 @@ def build_excel_report(
 
     output.seek(0)
     return output.getvalue()
+
+def get_default_meters_for_template(template_key: str) -> pd.DataFrame:
+    if template_key == "luxury_villa":
+        return pd.DataFrame([
+            {"Meter": "Meter 1 (3P Main / ATS)", "Phase": "3P", "Amps": 32, "ATS": True},
+            {"Meter": "Meter 2 (1P Lighting / Rooms)", "Phase": "1P", "Amps": 32, "ATS": True},
+            {"Meter": "Meter 3 (1P Pool & Garden)", "Phase": "1P", "Amps": 32, "ATS": False},
+            {"Meter": "Meter 4 (1P Parking & Gym)", "Phase": "1P", "Amps": 32, "ATS": False},
+        ])
+    return get_default_meters()
