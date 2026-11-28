@@ -1,28 +1,26 @@
 {
   "building_templates": {
-    "luxury_villa": {
-      "label": "Luxury Villa (1000m² Land / ~450m² Built, 3 Floors, Chiller OFF)",
+    "villa": {
+      "label": "Villa (General Profile: Higher Lighting, Pool/Garden, Leisure, Heavy/Chiller Optional)",
       "appliances": [
-        {"Select": true, "Appliance": "Indoor & Decorative Lighting", "Category": "Villa", "Load Phase": "1P", "Qty": 50, "Power (W)": 20, "Hours/Day": 5.5, "Surge": 1.0, "Critical": true, "Pin Meter": "Auto", "Pin Phase": "Auto"},
-        {"Select": true, "Appliance": "Yard & Landscape Lighting", "Category": "Villa", "Load Phase": "1P", "Qty": 25, "Power (W)": 30, "Hours/Day": 9.0, "Surge": 1.0, "Critical": false, "Pin Meter": "Auto", "Pin Phase": "Auto"},
-        {"Select": true, "Appliance": "Refrigerator & Kitchen Core", "Category": "Villa", "Load Phase": "1P", "Qty": 1, "Power (W)": 700, "Hours/Day": 14.0, "Surge": 3.0, "Critical": true, "Pin Meter": "Auto", "Pin Phase": "Auto"},
-        {"Select": true, "Appliance": "4 Bedrooms (1 Master) & Study", "Category": "Villa", "Load Phase": "1P", "Qty": 1, "Power (W)": 1000, "Hours/Day": 6.0, "Surge": 1.5, "Critical": true, "Pin Meter": "Auto", "Pin Phase": "Auto"},
-        {"Select": true, "Appliance": "Parking Heater", "Category": "Villa", "Load Phase": "1P", "Qty": 1, "Power (W)": 1800, "Hours/Day": 3.5, "Surge": 1.5, "Critical": false, "Pin Meter": "Auto", "Pin Phase": "Auto"},
-        {"Select": true, "Appliance": "Pool Filtration Pump (5x10x1.6m)", "Category": "Villa", "Load Phase": "1P", "Qty": 1, "Power (W)": 1300, "Hours/Day": 5.0, "Surge": 3.0, "Critical": false, "Pin Meter": "Auto", "Pin Phase": "Auto"},
-        {"Select": true, "Appliance": "Irrigation Pump", "Category": "Villa", "Load Phase": "1P", "Qty": 1, "Power (W)": 900, "Hours/Day": 3.0, "Surge": 3.0, "Critical": false, "Pin Meter": "Auto", "Pin Phase": "Auto"},
-        {"Select": true, "Appliance": "Home Cinema", "Category": "Villa", "Load Phase": "1P", "Qty": 1, "Power (W)": 650, "Hours/Day": 2.5, "Surge": 1.2, "Critical": false, "Pin Meter": "Auto", "Pin Phase": "Auto"},
-        {"Select": true, "Appliance": "Home GYM Equipment", "Category": "Villa", "Load Phase": "1P", "Qty": 1, "Power (W)": 1200, "Hours/Day": 2.0, "Surge": 2.5, "Critical": false, "Pin Meter": "Auto", "Pin Phase": "Auto"},
-        {"Select": false, "Appliance": "Central Chiller (Excluded)", "Category": "Villa", "Load Phase": "3P", "Qty": 1, "Power (W)": 12000, "Hours/Day": 8.0, "Surge": 3.5, "Critical": false, "Pin Meter": "Auto", "Pin Phase": "Auto"}
+        {"Select": true, "Appliance": "Indoor & Decorative Lighting", "Category": "Villa", "Load Phase": "1P", "Qty": 1, "Power (W)": 900, "Hours/Day": 5.5, "Surge": 1.0, "Critical": true, "Pin Meter": "Auto", "Pin Phase": "Auto"},
+        {"Select": true, "Appliance": "Outdoor & Landscape Lighting", "Category": "Villa", "Load Phase": "1P", "Qty": 1, "Power (W)": 750, "Hours/Day": 8.0, "Surge": 1.0, "Critical": false, "Pin Meter": "Auto", "Pin Phase": "Auto"},
+        {"Select": true, "Appliance": "Kitchen & Refrigeration", "Category": "Villa", "Load Phase": "1P", "Qty": 1, "Power (W)": 800, "Hours/Day": 14.0, "Surge": 3.0, "Critical": true, "Pin Meter": "Auto", "Pin Phase": "Auto"},
+        {"Select": true, "Appliance": "Rooms, Master Suite & Study", "Category": "Villa", "Load Phase": "1P", "Qty": 1, "Power (W)": 1000, "Hours/Day": 6.0, "Surge": 1.5, "Critical": true, "Pin Meter": "Auto", "Pin Phase": "Auto"},
+        {"Select": true, "Appliance": "Auxiliary Heating (Parking / Zone)", "Category": "Villa", "Load Phase": "1P", "Qty": 1, "Power (W)": 1500, "Hours/Day": 3.0, "Surge": 1.5, "Critical": false, "Pin Meter": "Auto", "Pin Phase": "Auto"},
+        {"Select": true, "Appliance": "Pool Filtration & Garden Pump", "Category": "Villa", "Load Phase": "1P", "Qty": 1, "Power (W)": 1500, "Hours/Day": 4.5, "Surge": 3.0, "Critical": false, "Pin Meter": "Auto", "Pin Phase": "Auto"},
+        {"Select": true, "Appliance": "Leisure / Media / Gym Zone", "Category": "Villa", "Load Phase": "1P", "Qty": 1, "Power (W)": 1200, "Hours/Day": 2.5, "Surge": 2.0, "Critical": false, "Pin Meter": "Auto", "Pin Phase": "Auto"},
+        {"Select": false, "Appliance": "Central Chiller / Heavy HVAC (Optional)", "Category": "Villa", "Load Phase": "3P", "Qty": 1, "Power (W)": 10000, "Hours/Day": 8.0, "Surge": 3.5, "Critical": false, "Pin Meter": "Auto", "Pin Phase": "Auto"}
       ]
     },
     "standard_house": {
-      "label": "Standard House (Moderate Lighting & Everyday Loads)",
+      "label": "Standard House (General Profile: Balanced Everyday Loads)",
       "appliances": [
-        {"Select": true, "Appliance": "LED Lighting", "Category": "Residential", "Load Phase": "1P", "Qty": 15, "Power (W)": 15, "Hours/Day": 6.0, "Surge": 1.0, "Critical": true, "Pin Meter": "Auto", "Pin Phase": "Auto"},
+        {"Select": true, "Appliance": "Standard Lighting", "Category": "Residential", "Load Phase": "1P", "Qty": 1, "Power (W)": 250, "Hours/Day": 6.0, "Surge": 1.0, "Critical": true, "Pin Meter": "Auto", "Pin Phase": "Auto"},
         {"Select": true, "Appliance": "Refrigerator", "Category": "Residential", "Load Phase": "1P", "Qty": 1, "Power (W)": 250, "Hours/Day": 10.0, "Surge": 3.0, "Critical": true, "Pin Meter": "Auto", "Pin Phase": "Auto"},
-        {"Select": true, "Appliance": "Split AC 24000", "Category": "Residential", "Load Phase": "1P", "Qty": 2, "Power (W)": 2200, "Hours/Day": 6.0, "Surge": 2.5, "Critical": false, "Pin Meter": "Auto", "Pin Phase": "Auto"},
-        {"Select": true, "Appliance": "Water Pump 1HP", "Category": "Residential", "Load Phase": "1P", "Qty": 1, "Power (W)": 750, "Hours/Day": 2.0, "Surge": 3.5, "Critical": true, "Pin Meter": "Auto", "Pin Phase": "Auto"},
-        {"Select": true, "Appliance": "Washing Machine", "Category": "Residential", "Load Phase": "1P", "Qty": 1, "Power (W)": 2000, "Hours/Day": 1.5, "Surge": 2.0, "Critical": false, "Pin Meter": "Auto", "Pin Phase": "Auto"}
+        {"Select": true, "Appliance": "Room Cooling / Heating", "Category": "Residential", "Load Phase": "1P", "Qty": 2, "Power (W)": 2000, "Hours/Day": 6.0, "Surge": 2.5, "Critical": false, "Pin Meter": "Auto", "Pin Phase": "Auto"},
+        {"Select": true, "Appliance": "Booster / Water Pump", "Category": "Residential", "Load Phase": "1P", "Qty": 1, "Power (W)": 750, "Hours/Day": 2.0, "Surge": 3.5, "Critical": true, "Pin Meter": "Auto", "Pin Phase": "Auto"},
+        {"Select": true, "Appliance": "Laundry & General Appliances", "Category": "Residential", "Load Phase": "1P", "Qty": 1, "Power (W)": 1800, "Hours/Day": 2.0, "Surge": 2.0, "Critical": false, "Pin Meter": "Auto", "Pin Phase": "Auto"}
       ]
     }
   },
