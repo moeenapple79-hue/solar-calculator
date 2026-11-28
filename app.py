@@ -155,7 +155,7 @@ tpl_labels = {
     for k in tpl_keys
 }
 
-tpl_col1, tpl_col2, tpl_col3 = st.columns([1.8, 0.8, 0.9])
+tpl_col1, tpl_col2 = st.columns([2.4, 1.0])
 with tpl_col1:
     selected_tpl = st.selectbox(
         "Building Preset Template",
@@ -170,12 +170,6 @@ with tpl_col2:
             st.session_state["loads_df"] = pd.DataFrame(tpl_apps).copy()
             st.session_state["loads_editor_ver"] += 1
             st.rerun()
-with tpl_col3:
-    st.write("")
-    if st.button("Apply 4-Meter Villa Preset", use_container_width=True):
-        st.session_state["meters_df"] = get_default_meters_for_template("villa").copy()
-        st.session_state["meters_editor_ver"] += 1
-        st.rerun()
 
 col_loads, col_meters = st.columns([1.9, 1.0])
 
