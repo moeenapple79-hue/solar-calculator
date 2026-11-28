@@ -407,29 +407,48 @@ if system_mode != "On-Grid (No Battery)" and check_all_active_peak:
     actual_hours_covered = (usable_batt_kwh / all_active_avg_kw) if all_active_avg_kw > 0 else 0.0
 
     st.markdown("**All-Active Loads & Storage Duration Check**")
-    c_chk1, c_chk2, c_chk3 = st.columns(3)
-    c_chk1.metric("Required for Target Hours", f"{required_kwh_for_hours:.1f} kWh", f"{storage_hours:g} hrs @ {all_active_avg_kw:.2f} kW")
-    c_chk2.metric("Usable Battery Energy", f"{usable_batt_kwh:.1f} kWh", f"Covers ~{actual_hours_covered:.1f} hrs")
-    c_chk3.metric("PV Daily Gen (Est.)", f"{installed_pv_kwp * psh * pr:.1f} kWh/day", f"vs {design_daily_kwh:.1f} kWh load")
+    if system_mode != "On-Grid (No Battery)" and check_all_active_peak:
+    usable_batt_kwh = installed_kwh * dod * batt_eff
+    all_active_running_kw = (active["Qty"] * active["Power (W)"]).sum() / 1000.0 if not active.empty else 0.0
+    all_active_avg_kw = all_active_running_kw * diversity
+    required_kwh_for_hours = all_active_avg_kw * storage_hours
+    actual_hours_covered = (usable_batt_kwh / all_active_avg_kw) if all_active_avg_kw > 0 else 0.0
+    pv_daily_gen_kwh = installed_pv_kwp * psh * pr
+    inv_active_kw_cap = rec_inv_kva * pf
 
-    inv_ok = (rec_inv_kva * pf) >= peak_surge_kw
+    st.markdown("**All-Active Loads & Storage Duration Check**")
+    c_chk1, c_chk2, c_chk3, c_chk4 = st.columns(4)
+    c_chk1.metric("Required for Target Hours", f"{required_kwh_for_hours:.2f} kWh", f"{storage_hours:g}h @ {all_active_avg_kw:.2f} kW")
+    c_chk2.metric("Usable Battery Energy", f"{usable_batt_kwh:.2f} kWh", f"~{actual_hours_covered:.1f}h coverage")
+    c_chk3.metric("PV Daily Gen (Est.)", f"{pv_daily_gen_kwh:.2f} kWh/day", f"vs {design_daily_kwh:.2f} kWh load")
+    c_chk4.metric("Inverter / Surge Peak", f"{inv_active_kw_cap:.2f} kW cap", f"Surge peak: {peak_surge_kw:.2f} kW")
+
+    inv_ok = inv_active_kw_cap >= peak_surge_kw
     kwh_ok = usable_batt_kwh >= required_kwh_for_hours
-    pv_day_ok = (installed_pv_kwp * psh * pr) >= design_daily_kwh
+    pv_day_ok = pv_daily_gen_kwh >= design_daily_kwh
 
     if inv_ok and kwh_ok and pv_day_ok:
         st.success(
-            f"All active loads are supported for {storage_hours:g}h on storage (peak & energy within limits), "
+            f"All active loads are supported for {storage_hours:g}h on battery storage (peak & energy within limits), "
             "and daytime PV covers daily load + charging."
         )
     else:
         fixes = []
         if not inv_ok:
-            fixes.append("increase inverter rating/surge margin or stagger heavy loads (pool/pump/gym/heater)")
+            fixes.append(
+                f"increase inverter capacity above {peak_surge_kw:.2f} kW surge demand or stagger heavy loads (pool/pump/gym/heater)"
+            )
         if not kwh_ok:
-            fixes.append(f"add battery modules or reduce storage target from {storage_hours:g}h to ~{actual_hours_covered:.1f}h / shed non-essential loads")
+            fixes.append(
+                f"add battery modules (need {required_kwh_for_hours:.2f} kWh usable vs {usable_batt_kwh:.2f} kWh) "
+                f"or lower target from {storage_hours:g}h to ~{actual_hours_covered:.1f}h / shed non-essential loads"
+            )
         if not pv_day_ok:
-            fixes.append("add more PV panels or shift heavy loads (pool/irrigation) to sunny daytime hours")
-        st.warning("Not all loads are fully covered under current settings — suggested adjustments: " + "; ".join(fixes) + ".")
+            fixes.append(
+                f"add PV panels (gen {pv_daily_gen_kwh:.2f} kWh/day vs {design_daily_kwh:.2f} kWh/day) "
+                "or shift heavy loads to sunny daytime hours"
+            )
+        st.warning("Not all loads are fully covered under current settings — adjustments: " + "; ".join(fixes) + ".")
 backup_peak_kw = 0.0
 backup_daily_kwh = 0.0
 num_packs = 0
@@ -813,73 +832,117 @@ st.download_button(
 )
 
 st.divider()
-st.subheader("12. Engineering Methodology, Factors & Sizing Report (English)")
+st.subheader("12. Complete Engineering Audit Report — All Factors & Formulas (English)")
 
 active_names_list = active["Appliance"].tolist() if not active.empty else ["None"]
 excluded_df = loads_clean[~loads_clean["Select"]]
 excluded_names_list = excluded_df["Appliance"].tolist() if not excluded_df.empty else ["None"]
 meters_summary_lines = [
-    f"- {r['Meter']}: {r['Phase']}, {r['Amps']:.0f}A, ATS={'ON' if r['ATS'] else 'OFF'}"
+    f"- {r['Meter']}: Phase={r['Phase']}, Breaker={r['Amps']:.0f}A, ATS={'ENABLED' if r['ATS'] else 'DISABLED'}"
     for _, r in meters_clean.iterrows()
 ] or ["- No meters defined"]
 
-report_lines = [
-    "SOLAR PV, BATTERY & INVERTER SIZING — ENGINEERING AUDIT REPORT",
-    "=" * 64,
-    f"Building Template Selected : {tpl_labels.get(selected_tpl, selected_tpl)}",
+_inst_kwh_report = installed_kwh if system_mode != "On-Grid (No Battery)" else 0.0
+_packs_report = num_packs if system_mode != "On-Grid (No Battery)" else 0
+_usable_kwh_report = _inst_kwh_report * dod * batt_eff
+_all_run_kw_report = (active["Qty"] * active["Power (W)"]).sum() / 1000.0 if not active.empty else 0.0
+_all_div_kw_report = _all_run_kw_report * diversity
+_req_kwh_target_hrs = _all_div_kw_report * storage_hours
+_cov_hrs_report = (_usable_kwh_report / _all_div_kw_report) if _all_div_kw_report > 0 else 0.0
+_pv_gen_day_report = installed_pv_kwp * psh * pr
+_t_cell_max = t_amb_max + cell_temp_rise
+
+calc_report_lines = [
+    "SOLAR PV, INVERTER, BATTERY, BOS & FINANCIAL SIZING — COMPLETE AUDIT REPORT",
+    "=" * 78,
+    f"Building Template          : {tpl_labels.get(selected_tpl, selected_tpl)}",
     f"System Architecture        : {system_mode}",
-    f"Design Safety Margin       : {safety_margin:.2f}x",
+    f"Stress-Test All Active     : {'YES' if check_all_active_peak else 'NO'} (Target Storage: {storage_hours:.1f} h)",
     "",
     "1. INCLUDED & EXCLUDED LOADS",
-    "-" * 40,
+    "-" * 52,
     f"Active Loads ({len(active)})        : {', '.join(active_names_list)}",
     f"Excluded Loads (Select=OFF): {', '.join(excluded_names_list)}",
     "",
     "2. METERS & ATS CONFIGURATION",
-    "-" * 40,
+    "-" * 52,
     *meters_summary_lines,
     "",
-    "3. APPLIED FACTORS & ASSUMPTIONS",
-    "-" * 40,
-    f"- Peak Sun Hours (PSH)        : {psh:.2f} h/day",
-    f"- Diversity Factor (DF)       : {diversity:.2f} (applied to peak/diversified load)",
-    f"- Power Factor (cos phi)      : {pf:.2f}",
-    f"- Performance Ratio (PR)      : {pr * 100:.1f}% "
-    f"(Inv Eff={inv_eff:.2f}, Soiling={soiling:.2f}, Temp={temp_factor:.2f}, "
-    f"Cloud={cloud_factor:.2f}, Wiring={wiring_factor:.2f})",
-    f"- Battery DoD / Round-Trip Eff: {dod * 100:.0f}% / {batt_eff * 100:.0f}%",
-    f"- Autonomy / Max C-Rate       : {autonomy_days:.2f} days / {max_c_rate:.2f}C",
-    f"- Roof Spacing Factor (1/GCR) : {area_factor:.2f}x ({mount_type})",
-    f"- Max 3P Phase Share Limit    : {max_phase_share_pct:.1f}%",
+    "3. COMPLETE LIST OF APPLIED FACTORS & ASSUMPTIONS",
+    "-" * 52,
+    f"- Design Safety Margin         : {safety_margin:.2f}x",
+    f"- Peak Sun Hours (PSH)         : {psh:.2f} h/day",
+    f"- Diversity Factor (DF)        : {diversity:.2f}",
+    f"- Power Factor (cos phi)       : {pf:.2f}",
+    f"- Performance Ratio (PR)       : {pr * 100:.2f}% "
+    f"[Inv_Eff={inv_eff:.2f}, Soiling={soiling:.2f}, Temp={temp_factor:.2f}, Cloud={cloud_factor:.2f}, Wiring={wiring_factor:.2f}]",
+    f"- Site Ambient Temp Min / Max  : {t_amb_min:.1f}°C / {t_amb_max:.1f}°C (Cell Temp Rise = +{cell_temp_rise:.1f}°C -> T_cell_max = {_t_cell_max:.1f}°C)",
+    f"- Panel Temp Coeffs            : Beta_Voc = {beta_voc:.2f}%/°C, Beta_Vmp = {beta_vmp:.2f}%/°C",
+    f"- Roof Spacing Factor (1/GCR)  : {area_factor:.2f}x ({mount_type})",
+    f"- Max 3P Single-Phase Share    : {max_phase_share_pct:.1f}%",
+    f"- Battery Parameters           : DoD = {dod * 100:.0f}%, Round-Trip Eff = {batt_eff * 100:.0f}%, "
+    f"Autonomy = {autonomy_days:.2f} days, Max C-Rate = {max_c_rate:.2f}C, V_nom = {batt_voltage:g}V",
+    f"- Max Voltage Drop Limits      : DC String = {dc_max_vd_pct:.1f}% ({dc_len_m:.1f}m), "
+    f"Battery DC = {batt_max_vd_pct:.1f}% ({batt_len_m:.1f}m), AC Feeder = {ac_max_vd_pct:.1f}% ({ac_len_m:.1f}m, {ac_conductor})",
+    f"- Financial & Degradation Rates: Self-Cons = {self_consumption_pct:.0f}%, Degradation = {degradation_pct:.2f}%/yr, "
+    f"Tariff Esc = {tariff_escalation_pct:.1f}%/yr, Discount = {discount_rate_pct:.1f}%/yr, Horizon = {int(project_years)} yrs",
     "",
-    "4. SIMPLIFIED SIZING CALCULATIONS",
-    "-" * 40,
-    f"- Daily Load Energy           : {load_daily_kwh:.2f} kWh/day "
-    f"(Design Daily Energy = {design_daily_kwh:.2f} kWh/day"
-    f"{' [Bill Cross-Check Active]' if use_bill else ''})",
-    f"- Required PV Array           : {pv_kwp:.2f} kWp  "
-    f"[Formula: Design_kWh / (PSH * PR) * Safety_Margin]",
-    f"- Installed PV Array          : {installed_pv_kwp:.2f} kWp "
-    f"({installed_panels} panels x {panel_watt:.0f} Wp; Required panels = {req_panels})",
-    f"- Diversified Peak Load       : {effective_kw:.2f} kW "
-    f"(Running sum = {running_kw:.2f} kW * Diversity {diversity:.2f})",
-    f"- Peak w/ Surge & Unbalance   : Surge peak = {peak_surge_kw:.2f} kW; "
-    f"Min Inverter = {rec_inv_kva:.2f} kVA (Unbalanced 3P req = {max_req_3p_inv_kw:.2f} kW)",
-    f"- Battery Bank Sizing         : Backup energy = {backup_daily_kwh:.2f} kWh/day, "
-    f"Installed = {installed_kwh if system_mode != 'On-Grid (No Battery)' else 0.0:.2f} kWh "
-    f"({num_packs if system_mode != 'On-Grid (No Battery)' else 0} modules x {pack_kwh:.2f} kWh)",
-    f"- Estimated CAPEX & Year-1 ROI: CAPEX = {currency}{fin['total_capex']:,.0f}, "
-    f"Year-1 Savings = {currency}{fin['annual_savings_y1']:,.0f}/yr, "
-    f"Simple Payback = {sp_str}",
+    "4. ALL SIZING FORMULAS & STEP-BY-STEP RESULTS",
+    "-" * 52,
+    "[A] Energy Demand & Bill Cross-Check:",
+    "    Formula: E_load = sum(Qty * Power_W * Hours_Day) / 1000",
+    "    Formula: E_design = max(E_load, Monthly_Bill_kWh / 30)  [if Bill Cross-Check ON]",
+    f"    Result : E_load = {load_daily_kwh:.2f} kWh/day | E_design = {design_daily_kwh:.2f} kWh/day",
+    "",
+    "[B] PV Array, Panel Count & Roof Area:",
+    "    Formula: PR = Inv_Eff * Soiling * Temp_Factor * Cloud_Factor * Wiring_Factor",
+    "    Formula: P_pv_req (kWp) = [E_design / (PSH * PR)] * Safety_Margin",
+    "    Formula: N_panels_req = ceil((P_pv_req * 1000) / P_panel_Wp)",
+    "    Formula: Area_net = N_installed * (Length_m * Width_m) ; Area_roof = Area_net * Area_Factor",
+    f"    Result : Required = {pv_kwp:.2f} kWp ({req_panels} panels) | Installed = {installed_pv_kwp:.2f} kWp ({installed_panels} x {panel_watt:.0f} Wp)",
+    f"    Result : Net Area = {net_area_m2:.1f} m² | Required Roof Area = {req_roof_m2:.1f} m² | Daytime Gen = {_pv_gen_day_report:.2f} kWh/day",
+    "",
+    "[C] Temperature-Corrected String Voltage & MPPT Window:",
+    "    Formula: Voc_cold = Voc_STC * [1 + (Beta_Voc / 100) * (T_amb_min - 25)]",
+    "    Formula: Vmp_hot  = Vmp_STC * [1 + (Beta_Vmp / 100) * (T_amb_max + Cell_Rise - 25)]",
+    "    Formula: N_min = ceil(MPPT_Vmin / Vmp_hot) ; N_max = floor(min(Inv_Vdc_max, MPPT_Vmax) / Voc_cold)",
+    f"    Result : Voc@{t_amb_min:g}°C = {v_bounds['voc_cold']:.1f}V | Vmp@{_t_cell_max:g}°C = {v_bounds['vmp_hot']:.1f}V | "
+    f"Valid String Window = {v_bounds['n_min_vmp']}–{v_bounds['n_max_voc']} panels ({total_strings} strings x {panels_per_string} panels)",
+    "",
+    "[D] Peak Load, Surge, 3-Phase Unbalance & Inverter Rating:",
+    "    Formula: P_running = sum(Qty * Power_W) / 1000 ; P_div = P_running * Diversity",
+    "    Formula: P_surge = P_div + max(Power_W * max(Surge - 1, 0)) / 1000",
+    "    Formula: P_inv_3P_unbal = max(P_total_3P, P_max_single_phase / Max_Phase_Share)",
+    "    Formula: S_inv_min (kVA) = max(P_div / PF, P_surge / 2, P_inv_3P_unbal / PF) * Safety_Margin",
+    f"    Result : Running = {_all_run_kw_report:.2f} kW | Diversified = {effective_kw:.2f} kW | Surge Peak = {peak_surge_kw:.2f} kW",
+    f"    Result : Unbalanced 3P Req = {max_req_3p_inv_kw:.2f} kW | Min Inverter = {rec_inv_kva:.2f} kVA (DC/AC Ratio = {dc_ac_ratio:.2f})",
+    "",
+    "[E] Battery Bank & Storage Duration Verification:",
+    "    Formula: E_batt_energy (kWh) = (E_backup * Autonomy_Days) / (DoD * Batt_Eff * Inv_Eff)",
+    "    Formula: E_batt_power (kWh)  = (P_backup / Inv_Eff) / Max_C_Rate",
+    "    Formula: E_batt_req = max(E_batt_energy, E_batt_power) ; N_modules = ceil(E_batt_req / Module_kWh)",
+    "    Formula: E_usable = E_installed * DoD * Batt_Eff ; Hours_Covered = E_usable / P_div_all_active",
+    f"    Result : Backup Load = {backup_daily_kwh:.2f} kWh/day | Installed = {_inst_kwh_report:.2f} kWh ({_packs_report} x {pack_kwh:.2f} kWh)",
+    f"    Result : Usable = {_usable_kwh_report:.2f} kWh | Target {storage_hours:.1f}h @ {_all_div_kw_report:.2f} kW needs {_req_kwh_target_hrs:.2f} kWh (Covers ~{_cov_hrs_report:.1f}h)",
+    "",
+    "[F] Cable Sizing, Voltage Drop & Protection (NEC/IEC Rules):",
+    "    Formula: %VD_DC = (2 * L * I * rho / S_mm2) / V_sys * 100  [1-Phase AC uses 2*L, 3-Phase AC uses sqrt(3)*L]",
+    "    Formula: PV String Fuse >= 1.56 * Isc_cold ; DC/AC Breaker >= 1.25 * I_continuous",
+    "",
+    "[G] CAPEX, Annual Savings & Payback:",
+    "    Formula: Gen_year(t) = Installed_kWp * PSH * 365 * PR * (1 - Degradation)^(t - 1)",
+    "    Formula: Simple_Payback = Total_CAPEX / Year1_Annual_Savings",
+    f"    Result : CAPEX = {currency}{fin['total_capex']:,.0f} | Year-1 Gen = {fin['annual_gen_y1_kwh']:,.0f} kWh | "
+    f"Year-1 Savings = {currency}{fin['annual_savings_y1']:,.0f}/yr | Simple Payback = {sp_str}",
 ]
-english_report_text = "\n".join(report_lines)
+calc_report_text = "\n".join(calc_report_lines)
 
-with st.expander("View Engineering Sizing & Assumptions Report (English)", expanded=False):
-    st.code(english_report_text, language="text")
+with st.expander("View Complete Calculation Report & All Formulas (English)", expanded=False):
+    st.code(calc_report_text, language="text")
 
 st.download_button(
-    label="Download Engineering Sizing Report (.txt)",
-    data=english_report_text.encode("utf-8"),
-    file_name="engineering_sizing_report.txt",
+    label="Download Complete Calculation Report (.txt)",
+    data=calc_report_text.encode("utf-8"),
+    file_name="complete_engineering_calculation_report.txt",
     mime="text/plain",
 )
