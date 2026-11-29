@@ -73,7 +73,7 @@ with st.sidebar:
             key="storage_hours_input",
             on_change=_sync_days_from_hours,
         )
-        )
+        
         check_all_active_peak = st.checkbox(
             "Stress-test All Active Loads Together (Peak & Storage)",
             value=True,
