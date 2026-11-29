@@ -1013,8 +1013,12 @@ _packs_report = num_packs if system_mode != "On-Grid (No Battery)" else 0
 _usable_kwh_report = _inst_kwh_report * dod * batt_eff
 _all_run_kw_report = (active["Qty"] * active["Power (W)"]).sum() / 1000.0 if not active.empty else 0.0
 _all_div_kw_report = _all_run_kw_report * diversity
-_req_kwh_target_hrs = _all_div_kw_report * storage_hours
-_cov_hrs_report = (_usable_kwh_report / _all_div_kw_report) if _all_div_kw_report > 0 else 0.0
+_night_share_frac = night_load_share_pct / 100.0
+_night_div_kw_report = _all_div_kw_report * _night_share_frac
+_req_kwh_target_hrs = _night_div_kw_report * storage_hours
+_cov_hrs_report = (_usable_kwh_report / _night_div_kw_report) if _night_div_kw_report > 0 else 0.0
+_grid_assist_kwh_report = min(design_daily_kwh, grid_assist_kw * grid_assist_hours)
+_pv_needed_day_report = max(0.0, design_daily_kwh - _grid_assist_kwh_report)
 _pv_gen_day_report = installed_pv_kwp * psh * pr
 _t_cell_max = t_amb_max + cell_temp_rise
 
@@ -1042,12 +1046,14 @@ calc_report_lines = [
     f"- Power Factor (cos phi)       : {pf:.2f}",
     f"- Performance Ratio (PR)       : {pr * 100:.2f}% "
     f"[Inv_Eff={inv_eff:.2f}, Soiling={soiling:.2f}, Temp={temp_factor:.2f}, Cloud={cloud_factor:.2f}, Wiring={wiring_factor:.2f}]",
-    f"- Site Ambient Temp Min / Max  : {t_amb_min:.1f}°C / {t_amb_max:.1f}°C (Cell Temp Rise = +{cell_temp_rise:.1f}°C -> T_cell_max = {_t_cell_max:.1f}°C)",
-    f"- Panel Temp Coeffs            : Beta_Voc = {beta_voc:.2f}%/°C, Beta_Vmp = {beta_vmp:.2f}%/°C",
+    f"- Site Ambient Temp Min / Max  : {t_amb_min:.1f} C / {t_amb_max:.1f} C (Cell Temp Rise = +{cell_temp_rise:.1f} C -> T_cell_max = {_t_cell_max:.1f} C)",
+    f"- Panel Temp Coeffs            : Beta_Voc = {beta_voc:.2f}%/C, Beta_Vmp = {beta_vmp:.2f}%/C",
     f"- Roof Spacing Factor (1/GCR)  : {area_factor:.2f}x ({mount_type})",
     f"- Max 3P Single-Phase Share    : {max_phase_share_pct:.1f}%",
     f"- Battery Parameters           : DoD = {dod * 100:.0f}%, Round-Trip Eff = {batt_eff * 100:.0f}%, "
-    f"Autonomy = {autonomy_days:.2f} days, Max C-Rate = {max_c_rate:.2f}C, V_nom = {batt_voltage:g}V",
+    f"Autonomy = {autonomy_days:.3f} days ({storage_hours:.1f} h), Max C-Rate = {max_c_rate:.2f}C, V_nom = {batt_voltage:g}V",
+    f"- Day / Night Optimization     : Night Load Share = {night_load_share_pct:.1f}%, "
+    f"Max Grid Assist Power = {grid_assist_kw:.2f} kW, Grid Assist Duration = {grid_assist_hours:.1f} h/day",
     f"- Max Voltage Drop Limits      : DC String = {dc_max_vd_pct:.1f}% ({dc_len_m:.1f}m), "
     f"Battery DC = {batt_max_vd_pct:.1f}% ({batt_len_m:.1f}m), AC Feeder = {ac_max_vd_pct:.1f}% ({ac_len_m:.1f}m, {ac_conductor})",
     f"- Financial & Degradation Rates: Self-Cons = {self_consumption_pct:.0f}%, Degradation = {degradation_pct:.2f}%/yr, "
@@ -1066,14 +1072,14 @@ calc_report_lines = [
     "    Formula: N_panels_req = ceil((P_pv_req * 1000) / P_panel_Wp)",
     "    Formula: Area_net = N_installed * (Length_m * Width_m) ; Area_roof = Area_net * Area_Factor",
     f"    Result : Required = {pv_kwp:.2f} kWp ({req_panels} panels) | Installed = {installed_pv_kwp:.2f} kWp ({installed_panels} x {panel_watt:.0f} Wp)",
-    f"    Result : Net Area = {net_area_m2:.1f} m² | Required Roof Area = {req_roof_m2:.1f} m² | Daytime Gen = {_pv_gen_day_report:.2f} kWh/day",
+    f"    Result : Net Area = {net_area_m2:.1f} m2 | Required Roof Area = {req_roof_m2:.1f} m2 | Daytime Gen = {_pv_gen_day_report:.2f} kWh/day",
     "",
     "[C] Temperature-Corrected String Voltage & MPPT Window:",
     "    Formula: Voc_cold = Voc_STC * [1 + (Beta_Voc / 100) * (T_amb_min - 25)]",
     "    Formula: Vmp_hot  = Vmp_STC * [1 + (Beta_Vmp / 100) * (T_amb_max + Cell_Rise - 25)]",
     "    Formula: N_min = ceil(MPPT_Vmin / Vmp_hot) ; N_max = floor(min(Inv_Vdc_max, MPPT_Vmax) / Voc_cold)",
-    f"    Result : Voc@{t_amb_min:g}°C = {v_bounds['voc_cold']:.1f}V | Vmp@{_t_cell_max:g}°C = {v_bounds['vmp_hot']:.1f}V | "
-    f"Valid String Window = {v_bounds['n_min_vmp']}–{v_bounds['n_max_voc']} panels ({total_strings} strings x {panels_per_string} panels)",
+    f"    Result : Voc@{t_amb_min:g} C = {v_bounds['voc_cold']:.1f}V | Vmp@{_t_cell_max:g} C = {v_bounds['vmp_hot']:.1f}V | "
+    f"Valid String Window = {v_bounds['n_min_vmp']}..{v_bounds['n_max_voc']} panels ({total_strings} strings x {panels_per_string} panels)",
     "",
     "[D] Peak Load, Surge, 3-Phase Unbalance & Inverter Rating:",
     "    Formula: P_running = sum(Qty * Power_W) / 1000 ; P_div = P_running * Diversity",
@@ -1083,13 +1089,19 @@ calc_report_lines = [
     f"    Result : Running = {_all_run_kw_report:.2f} kW | Diversified = {effective_kw:.2f} kW | Surge Peak = {peak_surge_kw:.2f} kW",
     f"    Result : Unbalanced 3P Req = {max_req_3p_inv_kw:.2f} kW | Min Inverter = {rec_inv_kva:.2f} kVA (DC/AC Ratio = {dc_ac_ratio:.2f})",
     "",
-    "[E] Battery Bank & Storage Duration Verification:",
+    "[E] Battery Bank, Night Share, Grid Assist & Storage Duration Check:",
     "    Formula: E_batt_energy (kWh) = (E_backup * Autonomy_Days) / (DoD * Batt_Eff * Inv_Eff)",
     "    Formula: E_batt_power (kWh)  = (P_backup / Inv_Eff) / Max_C_Rate",
     "    Formula: E_batt_req = max(E_batt_energy, E_batt_power) ; N_modules = ceil(E_batt_req / Module_kWh)",
-    "    Formula: E_usable = E_installed * DoD * Batt_Eff ; Hours_Covered = E_usable / P_div_all_active",
+    "    Formula: P_night_div = P_div_all_active * (Night_Load_Share_Pct / 100)",
+    "    Formula: E_usable = E_installed * DoD * Batt_Eff ; Hours_Covered = E_usable / P_night_div",
+    "    Formula: E_grid_assist_day = min(E_design, Grid_Assist_kW * Grid_Assist_Hours)",
+    "    Formula: E_pv_day_target = max(0, E_design - E_grid_assist_day)",
     f"    Result : Backup Load = {backup_daily_kwh:.2f} kWh/day | Installed = {_inst_kwh_report:.2f} kWh ({_packs_report} x {pack_kwh:.2f} kWh)",
-    f"    Result : Usable = {_usable_kwh_report:.2f} kWh | Target {storage_hours:.1f}h @ {_all_div_kw_report:.2f} kW needs {_req_kwh_target_hrs:.2f} kWh (Covers ~{_cov_hrs_report:.1f}h)",
+    f"    Result : Usable = {_usable_kwh_report:.2f} kWh | Night Load = {_night_div_kw_report:.2f} kW for {storage_hours:.1f}h -> "
+    f"Needs {_req_kwh_target_hrs:.2f} kWh (Covers ~{_cov_hrs_report:.1f}h)",
+    f"    Result : Grid Assist = {_grid_assist_kwh_report:.2f} kWh/day | PV Daily Target = {_pv_needed_day_report:.2f} kWh/day "
+    f"(Est. PV Gen = {_pv_gen_day_report:.2f} kWh/day)",
     "",
     "[F] Cable Sizing, Voltage Drop & Protection (NEC/IEC Rules):",
     "    Formula: %VD_DC = (2 * L * I * rho / S_mm2) / V_sys * 100  [1-Phase AC uses 2*L, 3-Phase AC uses sqrt(3)*L]",
