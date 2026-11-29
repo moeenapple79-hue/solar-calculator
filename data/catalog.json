@@ -36,8 +36,8 @@
   "panels": [
     {"name": "Custom / Manual", "watt": 580.0, "voc": 51.4, "vmp": 43.2, "imp": 13.43, "isc": 14.30, "beta_voc": -0.26, "beta_vmp": -0.32, "length_m": 2.278, "width_m": 1.134, "price": 160.0},
     {"name": "TOPCon 580Wp", "watt": 580.0, "voc": 51.6, "vmp": 43.4, "imp": 13.36, "isc": 14.22, "beta_voc": -0.25, "beta_vmp": -0.29, "length_m": 2.278, "width_m": 1.134, "price": 165.0},
-    {"name": "PERC 550Wp", "watt": 550.0, "voc": 49.8, "vmp": 41.9, "imp": 13.13, "isc": 13.95, "beta_voc": -0.27, "beta_vmp": -0.34, "length_m": 2.279, "width_m": 1.134, "price": 145.0}
-    {"name": "sunpro_spdg700_n132m12","brand": "SUNPRO","model": "SPDG700-N132M12","technology": "N-Type TOPCon Bifacial (132 Half-Cell M12)","pmax_wp": 700.0,"vmp_v": 40.51,"imp_a": 17.28, "voc_v": 48.27, "isc_a": 18.32, "efficiency_pct": 22.53,"bifacial_15pct_pmax_w": 805.0,"bifacial_15pct_isc_a": 21.07, "temp_coeff_voc_pct_c": -0.25,"temp_coeff_pmax_pct_c": -0.30,"temp_coeff_isc_pct_c": 0.045, "noct_c": 45.0, "max_system_voltage_v": 1500.0, "max_series_fuse_a": 35.0,"length_m": 2.384,"width_m": 1.303,"thickness_mm": 35.0,"weight_kg": 38.3}
+    {"name": "PERC 550Wp", "watt": 550.0, "voc": 49.8, "vmp": 41.9, "imp": 13.13, "isc": 13.95, "beta_voc": -0.27, "beta_vmp": -0.34, "length_m": 2.279, "width_m": 1.134, "price": 145.0},
+    {"name": "SUNPRO SPDG700-N132M12 (700Wp)","watt": 700.0,"voc": 48.27,"vmp": 40.51,"imp": 17.28,"isc": 18.32,"beta_voc": -0.25,"beta_vmp": -0.30,"length_m": 2.384,"width_m": 1.303,"price": 175.0}
   ],
   "inverters": [
     {"name": "Custom / Manual", "is_3p": true, "rated_kw": 0.0, "vdc_max": 1000.0, "mppt_vmin": 200.0, "mppt_vmax": 850.0, "num_mppts": 2, "max_str_per_mppt": 2, "imp_max": 26.0, "isc_max": 34.0, "phase_share_pct": 50.0, "base_cost": 600.0, "cost_per_kw": 140.0},
