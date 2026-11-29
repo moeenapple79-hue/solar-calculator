@@ -65,6 +65,7 @@ with st.sidebar:
             step=1.0,
             key="storage_hours_input",
         )
+        autonomy_days = storage_hours / 24.0
 
         night_load_share_pct = st.slider(
             "Nighttime Load Share (%)",
@@ -73,15 +74,20 @@ with st.sidebar:
             value=45.0,
             step=5.0,
         )
-        day_grid_assist_pct = st.slider(
-            "Max Daytime Grid Top-Up (%) ",
+        grid_assist_kw = st.number_input(
+            "Max Grid Assist Power (kW)",
             min_value=0.0,
-            max_value=80.0,
-            value=25.0,
-            step=5.0,
+            max_value=100.0,
+            value=3.0,
+            step=0.5,
         )
-        autonomy_days = storage_hours / 24.0
-
+        grid_assist_hours = st.number_input(
+            "Grid Assist Duration (Hours/Day)",
+            min_value=0.0,
+            max_value=24.0,
+            value=2.0,
+            step=0.5,
+        )
         check_all_active_peak = st.checkbox(
             "Stress-test All Active Loads Together (Peak & Storage)",
             value=True,
