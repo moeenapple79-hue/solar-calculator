@@ -55,14 +55,7 @@ with st.sidebar:
         def _sync_days_from_hours():
             st.session_state["autonomy_days_input"] = round(st.session_state["storage_hours_input"] / 24.0, 3)
 
-        autonomy_days = st.number_input(
-            "Autonomy Duration (Days)",
-            min_value=0.05,
-            max_value=14.0,
-            value=1.0,
-            step=0.25,
-            key="autonomy_days_input",
-            on_change=_sync_hours_from_days,
+     
         )
         storage_hours = st.number_input(
             "Target Battery Storage Duration (Hours)",
