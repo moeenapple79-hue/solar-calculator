@@ -56,7 +56,7 @@ with st.sidebar:
             st.session_state["autonomy_days_input"] = round(st.session_state["storage_hours_input"] / 24.0, 3)
 
      
-        )
+        
         storage_hours = st.number_input(
             "Target Battery Storage Duration (Hours)",
             min_value=1.0,
