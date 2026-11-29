@@ -10,7 +10,7 @@
         {"Select": true, "Appliance": "Auxiliary Heating (Parking / Zone)", "Category": "Villa", "Load Phase": "1P", "Qty": 1, "Power (W)": 1500, "Hours/Day": 3.0, "Surge": 1.5, "Critical": false, "Pin Meter": "Auto", "Pin Phase": "Auto"},
         {"Select": true, "Appliance": "Pool Filtration & Garden Pump", "Category": "Villa", "Load Phase": "1P", "Qty": 1, "Power (W)": 1500, "Hours/Day": 4.5, "Surge": 3.0, "Critical": false, "Pin Meter": "Auto", "Pin Phase": "Auto"},
         {"Select": true, "Appliance": "Leisure / Media / Gym Zone", "Category": "Villa", "Load Phase": "1P", "Qty": 1, "Power (W)": 1200, "Hours/Day": 2.5, "Surge": 2.0, "Critical": false, "Pin Meter": "Auto", "Pin Phase": "Auto"},
-        {"Select": false, "Appliance": "Central Chiller / Heavy HVAC (Optional)", "Category": "Villa", "Load Phase": "3P", "Qty": 1, "Power (W)": 10000, "Hours/Day": 8.0, "Surge": 3.5, "Critical": false, "Pin Meter": "Auto", "Pin Phase": "Auto"}
+        {"Select": false,"Appliance": "Central Chiller / Heavy HVAC (Optional)", "Category": "Villa", "Load Phase": "3P", "Qty": 1, "Power (W)": 10000, "Hours/Day": 8.0, "Surge": 3.5, "Critical": false, "Pin Meter": "Auto", "Pin Phase": "Auto"}
       ]
     },
     "standard_house": {
