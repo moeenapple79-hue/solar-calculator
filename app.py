@@ -43,6 +43,13 @@ if "meters_editor_ver" not in st.session_state:
 
 st.title("Modular Solar PV, Pin/Lock, Scenario Comparison & Load Balancer")
 
+storage_hours = 6.0
+autonomy_days = storage_hours / 24.0
+night_load_share_pct = 45.0
+grid_assist_kw = 3.0
+grid_assist_hours = 2.0
+check_all_active_peak = True
+
 with st.sidebar:
     with st.expander("1. System & Battery Sizing", expanded=True):
         system_mode = st.selectbox(
@@ -553,7 +560,7 @@ else:
             usable_batt_kwh = installed_kwh * dod * batt_eff
             all_active_avg_kw = all_active_running_kw * diversity
             night_share = night_load_share_pct / 100.0
-            grid_assist_share = day_grid_assist_pct / 100.0
+            grid_assist_share = grid_assist_hours / 100.0
 
           
             night_avg_kw = all_active_avg_kw * night_share
@@ -580,7 +587,7 @@ else:
             c_chk3.metric(
                 "PV Daily Gen vs Target",
                 f"{pv_daily_gen_kwh:.2f} kWh/day",
-                f"PV target: {pv_covered_with_grid_kwh:.2f} kWh ({day_grid_assist_pct:.0f}% grid)",
+                f"PV target: {pv_covered_with_grid_kwh:.2f} kWh ({grid_assist_hours:.0f}% grid)",
             )
             c_chk4.metric(
                 "Inverter / Surge Peak",
@@ -595,7 +602,7 @@ else:
             if inv_ok and kwh_ok and pv_day_ok:
                 st.success(
                     f"Cost-balanced setup verified: battery covers {storage_hours:g}h nighttime demand, "
-                    f"and PV + up to {day_grid_assist_pct:.0f}% daytime grid assist cover daily load."
+                    f"and PV + up to {grid_assist_hours:.0f}% daytime grid assist cover daily load."
                 )
             else:
                 fixes = []
