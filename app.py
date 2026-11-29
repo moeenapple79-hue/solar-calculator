@@ -74,14 +74,14 @@ with st.sidebar:
         )
 
         night_load_share_pct = st.slider(
-            "Nighttime Load Share (%) / سهم مصرف شب از باتری",
+            "Nighttime Load Share (%)",
             min_value=10.0,
             max_value=100.0,
             value=45.0,
             step=5.0,
         )
         day_grid_assist_pct = st.slider(
-            "Max Daytime Grid Top-Up (%) / کمک مجاز برق شهر در روز",
+            "Max Daytime Grid Top-Up (%) ",
             min_value=0.0,
             max_value=80.0,
             value=25.0,
@@ -241,28 +241,28 @@ phase_choices = ["Auto", "R", "S", "T", "L"]
 with st.expander("Smart Building Spaces & Conditional Sub-Loads", expanded=True):
     b_col1, b_col2, b_col3 = st.columns(3)
     with b_col1:
-        bldg_area_m2 = st.number_input("Building Gross Area / زیربنا (m²)", min_value=30.0, max_value=5000.0, value=450.0, step=10.0)
-        num_floors = st.number_input("Upper / Main Floors / تعداد طبقات", min_value=1, max_value=15, value=3, step=1)
-        has_ground_floor = st.checkbox("Include Ground Floor / همکف", value=True)
+        bldg_area_m2 = st.number_input("Building Gross Area /(m²)", min_value=30.0, max_value=5000.0, value=450.0, step=10.0)
+        num_floors = st.number_input("Upper / Main Floors", min_value=1, max_value=15, value=3, step=1)
+        has_ground_floor = st.checkbox("Include Ground Floor", value=True)
     with b_col2:
         land_area_m2 = st.number_input("Total Plot / Outdoor Area (m²)", min_value=0.0, max_value=20000.0, value=1000.0, step=20.0)
         enable_outdoor = st.checkbox("Outdoor & Landscape Lighting", value=True)
-        enable_pool = st.checkbox("Swimming Pool / استخر", value=True)
-        enable_parking = st.checkbox("Parking / پارکینگ", value=True)
+        enable_pool = st.checkbox("Swimming Pool", value=True)
+        enable_parking = st.checkbox("Parking", value=True)
     with b_col3:
-        st.markdown("**Rooms & Spaces / زیرشاخه اتاق‌ها**")
-        num_bedrooms = st.number_input("Bedrooms / تعداد خواب", min_value=0, max_value=20, value=4, step=1)
-        num_master_beds = st.number_input("Master Bedrooms / خواب مستر", min_value=0, max_value=10, value=1, step=1)
-        has_cinema = st.checkbox("Home Cinema / سینمای خانوادگی", value=True)
-        has_gym = st.checkbox("Home Gym / جیم", value=True)
-        has_study = st.checkbox("Study Room / اتاق کار", value=True)
+        st.markdown("**Rooms & Spaces**")
+        num_bedrooms = st.number_input("Bedrooms", min_value=0, max_value=20, value=4, step=1)
+        num_master_beds = st.number_input("Master Bedrooms", min_value=0, max_value=10, value=1, step=1)
+        has_cinema = st.checkbox("Home Cinema ", value=True)
+        has_gym = st.checkbox("Home Gym", value=True)
+        has_study = st.checkbox("Study Room", value=True)
 
     pool_pump_w = 0.0
     pool_pump_hrs = 0.0
     if enable_pool:
-        st.markdown("**Pool Options / جزئیات استخر**")
+        st.markdown("**Pool Options**")
         p_c1, p_c2 = st.columns(2)
-        has_pool_filtration = p_c1.checkbox("Pool Filtration Pump / دستگاه تصفیه", value=True)
+        has_pool_filtration = p_c1.checkbox("Pool Filtration Pump", value=True)
         if has_pool_filtration:
             pool_pump_w = p_c2.number_input("Filtration Pump Power (W)", min_value=100.0, max_value=10000.0, value=1300.0, step=50.0)
             pool_pump_hrs = st.number_input("Filtration Pump Hours/Day", min_value=0.5, max_value=24.0, value=5.0, step=0.5)
@@ -272,21 +272,21 @@ with st.expander("Smart Building Spaces & Conditional Sub-Loads", expanded=True)
     parking_heater_w = 0.0
     parking_heater_hrs = 0.0
     if enable_parking:
-        st.markdown("**Parking Options / جزئیات پارکینگ**")
+        st.markdown("**Parking Options**")
         pk_c1, pk_c2 = st.columns(2)
-        parking_remote_gate = pk_c1.checkbox("Remote Gate / درب ریموتی", value=True)
-        parking_heater = pk_c2.checkbox("Parking Heating / سیستم گرمایش", value=True)
+        parking_remote_gate = pk_c1.checkbox("Remote Gate", value=True)
+        parking_heater = pk_c2.checkbox("Parking Heating", value=True)
         if parking_heater:
             parking_heater_w = st.number_input("Parking Heater Power (W)", min_value=200.0, max_value=15000.0, value=1800.0, step=100.0)
             parking_heater_hrs = st.number_input("Parking Heater Hours/Day", min_value=0.5, max_value=24.0, value=3.5, step=0.5)
 
     if st.button("Build Loads from Building Details", use_container_width=True):
         total_levels = int(num_floors) + (1 if has_ground_floor else 0)
-        # تخمین روشنایی داخلی بر اساس زیربنا و تعداد ترازها
+        
         indoor_light_w = round(max(180.0, min(4000.0, bldg_area_m2 * 1.6 + total_levels * 120.0)), 0)
-        # تخمین روشنایی محوطه بر اساس متراژ کل زمین
+       
         outdoor_light_w = round(max(150.0, min(3500.0, land_area_m2 * 0.65)), 0) if enable_outdoor else 0.0
-        # تخمین بار اتاق‌ها (خواب‌ها + مستر + سینما + جیم + اتاق کار)
+        
         rooms_base_w = num_bedrooms * 180.0 + num_master_beds * 150.0 + (450.0 if has_study else 0.0)
         cinema_w = 650.0 if has_cinema else 0.0
         gym_w = 1100.0 if has_gym else 0.0
@@ -556,12 +556,12 @@ else:
             night_share = night_load_share_pct / 100.0
             grid_assist_share = day_grid_assist_pct / 100.0
 
-            # انرژی شبانه مورد نیاز برای ساعات هدف با در نظر گرفتن سهم مصرف شب
+          
             night_avg_kw = all_active_avg_kw * night_share
             required_kwh_for_hours = night_avg_kw * storage_hours
             actual_hours_covered = (usable_batt_kwh / night_avg_kw) if night_avg_kw > 0 else 0.0
 
-            # تولید روزانه پنل و سهم پوشش‌دهی شده توسط برق شهر در روز
+          
             pv_daily_gen_kwh = installed_pv_kwp * psh * pr
             pv_covered_with_grid_kwh = design_daily_kwh * (1.0 - grid_assist_share)
             inv_active_kw_cap = rec_inv_kva * pf
