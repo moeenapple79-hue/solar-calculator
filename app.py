@@ -1014,6 +1014,12 @@ _usable_kwh_report = _inst_kwh_report * dod * batt_eff
 _all_run_kw_report = (active["Qty"] * active["Power (W)"]).sum() / 1000.0 if not active.empty else 0.0
 _all_div_kw_report = _all_run_kw_report * diversity
 _night_share_frac = night_load_share_pct / 100.0
+if "night_load_share_pct" not in locals() and "night_load_share_pct" not in globals():
+    night_load_share_pct = 45.0
+if "grid_assist_kw" not in locals() and "grid_assist_kw" not in globals():
+    grid_assist_kw = 3.0
+if "grid_assist_hours" not in locals() and "grid_assist_hours" not in globals():
+    grid_assist_hours = 2.0
 _night_div_kw_report = _all_div_kw_report * _night_share_frac
 _req_kwh_target_hrs = _night_div_kw_report * storage_hours
 _cov_hrs_report = (_usable_kwh_report / _night_div_kw_report) if _night_div_kw_report > 0 else 0.0
