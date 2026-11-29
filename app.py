@@ -183,13 +183,7 @@ tpl_labels = {
     for k in tpl_keys
 }
 
-tpl_col1, tpl_col2 = st.columns([2.4, 1.0])
-with tpl_col1:
-    selected_tpl = st.selectbox(
-        "Building Preset Template",
-        options=tpl_keys,
-        format_func=lambda k: tpl_labels.get(k, k),
-    )
+
 def _on_template_change():
     tpl_key = st.session_state.get("selected_tpl_key")
     tpl_apps = building_templates.get(tpl_key, {}).get("appliances", [])
