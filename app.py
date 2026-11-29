@@ -68,12 +68,27 @@ with st.sidebar:
             "Target Battery Storage Duration (Hours)",
             min_value=1.0,
             max_value=336.0,
-            value=24.0,
+            value=6.0,
             step=1.0,
             key="storage_hours_input",
-            on_change=_sync_days_from_hours,
         )
-        
+
+        night_load_share_pct = st.slider(
+            "Nighttime Load Share (%) / سهم مصرف شب از باتری",
+            min_value=10.0,
+            max_value=100.0,
+            value=45.0,
+            step=5.0,
+        )
+        day_grid_assist_pct = st.slider(
+            "Max Daytime Grid Top-Up (%) / کمک مجاز برق شهر در روز",
+            min_value=0.0,
+            max_value=80.0,
+            value=25.0,
+            step=5.0,
+        )
+        autonomy_days = storage_hours / 24.0
+
         check_all_active_peak = st.checkbox(
             "Stress-test All Active Loads Together (Peak & Storage)",
             value=True,
@@ -223,6 +238,83 @@ meters_clean["ATS"] = meters_clean["ATS"].fillna(False).astype(bool)
 meter_choices = ["Auto"] + meters_clean["Meter"].tolist()
 phase_choices = ["Auto", "R", "S", "T", "L"]
 
+with st.expander("Smart Building Spaces & Conditional Sub-Loads", expanded=True):
+    b_col1, b_col2, b_col3 = st.columns(3)
+    with b_col1:
+        bldg_area_m2 = st.number_input("Building Gross Area / زیربنا (m²)", min_value=30.0, max_value=5000.0, value=450.0, step=10.0)
+        num_floors = st.number_input("Upper / Main Floors / تعداد طبقات", min_value=1, max_value=15, value=3, step=1)
+        has_ground_floor = st.checkbox("Include Ground Floor / همکف", value=True)
+    with b_col2:
+        land_area_m2 = st.number_input("Total Plot / Outdoor Area (m²)", min_value=0.0, max_value=20000.0, value=1000.0, step=20.0)
+        enable_outdoor = st.checkbox("Outdoor & Landscape Lighting", value=True)
+        enable_pool = st.checkbox("Swimming Pool / استخر", value=True)
+        enable_parking = st.checkbox("Parking / پارکینگ", value=True)
+    with b_col3:
+        st.markdown("**Rooms & Spaces / زیرشاخه اتاق‌ها**")
+        num_bedrooms = st.number_input("Bedrooms / تعداد خواب", min_value=0, max_value=20, value=4, step=1)
+        num_master_beds = st.number_input("Master Bedrooms / خواب مستر", min_value=0, max_value=10, value=1, step=1)
+        has_cinema = st.checkbox("Home Cinema / سینمای خانوادگی", value=True)
+        has_gym = st.checkbox("Home Gym / جیم", value=True)
+        has_study = st.checkbox("Study Room / اتاق کار", value=True)
+
+    pool_pump_w = 0.0
+    pool_pump_hrs = 0.0
+    if enable_pool:
+        st.markdown("**Pool Options / جزئیات استخر**")
+        p_c1, p_c2 = st.columns(2)
+        has_pool_filtration = p_c1.checkbox("Pool Filtration Pump / دستگاه تصفیه", value=True)
+        if has_pool_filtration:
+            pool_pump_w = p_c2.number_input("Filtration Pump Power (W)", min_value=100.0, max_value=10000.0, value=1300.0, step=50.0)
+            pool_pump_hrs = st.number_input("Filtration Pump Hours/Day", min_value=0.5, max_value=24.0, value=5.0, step=0.5)
+
+    parking_remote_gate = False
+    parking_heater = False
+    parking_heater_w = 0.0
+    parking_heater_hrs = 0.0
+    if enable_parking:
+        st.markdown("**Parking Options / جزئیات پارکینگ**")
+        pk_c1, pk_c2 = st.columns(2)
+        parking_remote_gate = pk_c1.checkbox("Remote Gate / درب ریموتی", value=True)
+        parking_heater = pk_c2.checkbox("Parking Heating / سیستم گرمایش", value=True)
+        if parking_heater:
+            parking_heater_w = st.number_input("Parking Heater Power (W)", min_value=200.0, max_value=15000.0, value=1800.0, step=100.0)
+            parking_heater_hrs = st.number_input("Parking Heater Hours/Day", min_value=0.5, max_value=24.0, value=3.5, step=0.5)
+
+    if st.button("Build Loads from Building Details", use_container_width=True):
+        total_levels = int(num_floors) + (1 if has_ground_floor else 0)
+        # تخمین روشنایی داخلی بر اساس زیربنا و تعداد ترازها
+        indoor_light_w = round(max(180.0, min(4000.0, bldg_area_m2 * 1.6 + total_levels * 120.0)), 0)
+        # تخمین روشنایی محوطه بر اساس متراژ کل زمین
+        outdoor_light_w = round(max(150.0, min(3500.0, land_area_m2 * 0.65)), 0) if enable_outdoor else 0.0
+        # تخمین بار اتاق‌ها (خواب‌ها + مستر + سینما + جیم + اتاق کار)
+        rooms_base_w = num_bedrooms * 180.0 + num_master_beds * 150.0 + (450.0 if has_study else 0.0)
+        cinema_w = 650.0 if has_cinema else 0.0
+        gym_w = 1100.0 if has_gym else 0.0
+
+        built_rows = [
+            {"Select": True, "Appliance": "Indoor Lighting (Area & Floors)", "Category": "Building", "Load Phase": "1P", "Qty": 1, "Power (W)": indoor_light_w, "Hours/Day": 5.5, "Surge": 1.0, "Critical": True, "Pin Meter": "Auto", "Pin Phase": "Auto"},
+            {"Select": True, "Appliance": "Kitchen & Refrigeration", "Category": "Building", "Load Phase": "1P", "Qty": 1, "Power (W)": 800.0, "Hours/Day": 14.0, "Surge": 3.0, "Critical": True, "Pin Meter": "Auto", "Pin Phase": "Auto"},
+            {"Select": True, "Appliance": f"Rooms ({num_bedrooms} Bed, {num_master_beds} Master) & Study", "Category": "Rooms", "Load Phase": "1P", "Qty": 1, "Power (W)": max(200.0, rooms_base_w), "Hours/Day": 6.0, "Surge": 1.5, "Critical": True, "Pin Meter": "Auto", "Pin Phase": "Auto"},
+        ]
+        if enable_outdoor and outdoor_light_w > 0:
+            built_rows.append({"Select": True, "Appliance": "Outdoor & Landscape Lighting", "Category": "Outdoor", "Load Phase": "1P", "Qty": 1, "Power (W)": outdoor_light_w, "Hours/Day": 8.0, "Surge": 1.0, "Critical": True, "Pin Meter": "Auto", "Pin Phase": "Auto"})
+        if has_cinema:
+            built_rows.append({"Select": True, "Appliance": "Home Cinema", "Category": "Rooms", "Load Phase": "1P", "Qty": 1, "Power (W)": cinema_w, "Hours/Day": 2.5, "Surge": 1.2, "Critical": True, "Pin Meter": "Auto", "Pin Phase": "Auto"})
+        if has_gym:
+            built_rows.append({"Select": True, "Appliance": "Home Gym", "Category": "Rooms", "Load Phase": "1P", "Qty": 1, "Power (W)": gym_w, "Hours/Day": 2.0, "Surge": 2.5, "Critical": True, "Pin Meter": "Auto", "Pin Phase": "Auto"})
+        if enable_pool and has_pool_filtration and pool_pump_w > 0:
+            built_rows.append({"Select": True, "Appliance": "Pool Filtration Pump", "Category": "Pool", "Load Phase": "1P", "Qty": 1, "Power (W)": pool_pump_w, "Hours/Day": pool_pump_hrs, "Surge": 3.0, "Critical": True, "Pin Meter": "Auto", "Pin Phase": "Auto"})
+        if enable_parking:
+            if parking_remote_gate:
+                built_rows.append({"Select": True, "Appliance": "Parking Remote Gate", "Category": "Parking", "Load Phase": "1P", "Qty": 1, "Power (W)": 400.0, "Hours/Day": 0.5, "Surge": 2.0, "Critical": True, "Pin Meter": "Auto", "Pin Phase": "Auto"})
+            if parking_heater and parking_heater_w > 0:
+                built_rows.append({"Select": True, "Appliance": "Parking Heating System", "Category": "Parking", "Load Phase": "1P", "Qty": 1, "Power (W)": parking_heater_w, "Hours/Day": parking_heater_hrs, "Surge": 1.5, "Critical": True, "Pin Meter": "Auto", "Pin Phase": "Auto"})
+
+        built_rows.append({"Select": False, "Appliance": "Central Chiller (Grid Only)", "Category": "HVAC", "Load Phase": "3P", "Qty": 1, "Power (W)": 10000.0, "Hours/Day": 8.0, "Surge": 3.5, "Critical": False, "Pin Meter": "Auto", "Pin Phase": "Auto"})
+
+        st.session_state["loads_df"] = pd.DataFrame(built_rows)
+        st.session_state["loads_editor_ver"] += 1
+        st.rerun()
 with col_loads:
     st.subheader("1. Appliances, Pin/Lock & Custom Loads")
     edited_loads = st.data_editor(
@@ -461,44 +553,68 @@ else:
         else:
             usable_batt_kwh = installed_kwh * dod * batt_eff
             all_active_avg_kw = all_active_running_kw * diversity
-            required_kwh_for_hours = all_active_avg_kw * storage_hours
-            actual_hours_covered = usable_batt_kwh / all_active_avg_kw
+            night_share = night_load_share_pct / 100.0
+            grid_assist_share = day_grid_assist_pct / 100.0
+
+            # انرژی شبانه مورد نیاز برای ساعات هدف با در نظر گرفتن سهم مصرف شب
+            night_avg_kw = all_active_avg_kw * night_share
+            required_kwh_for_hours = night_avg_kw * storage_hours
+            actual_hours_covered = (usable_batt_kwh / night_avg_kw) if night_avg_kw > 0 else 0.0
+
+            # تولید روزانه پنل و سهم پوشش‌دهی شده توسط برق شهر در روز
             pv_daily_gen_kwh = installed_pv_kwp * psh * pr
+            pv_covered_with_grid_kwh = design_daily_kwh * (1.0 - grid_assist_share)
             inv_active_kw_cap = rec_inv_kva * pf
 
-            st.markdown("**All-Active Loads & Storage Duration Check**")
+            st.markdown("**Day / Night Optimization & Storage Duration Check**")
             c_chk1, c_chk2, c_chk3, c_chk4 = st.columns(4)
-            c_chk1.metric("Required for Target Hours", f"{required_kwh_for_hours:.2f} kWh", f"{storage_hours:g}h @ {all_active_avg_kw:.2f} kW")
-            c_chk2.metric("Usable Battery Energy", f"{usable_batt_kwh:.2f} kWh", f"~{actual_hours_covered:.1f}h coverage")
-            c_chk3.metric("PV Daily Gen (Est.)", f"{pv_daily_gen_kwh:.2f} kWh/day", f"vs {design_daily_kwh:.2f} kWh load")
-            c_chk4.metric("Inverter / Surge Peak", f"{inv_active_kw_cap:.2f} kW cap", f"Surge peak: {peak_surge_kw:.2f} kW")
+            c_chk1.metric(
+                "Night Storage Needed",
+                f"{required_kwh_for_hours:.2f} kWh",
+                f"{storage_hours:g}h @ {night_avg_kw:.2f} kW night",
+            )
+            c_chk2.metric(
+                "Usable Battery Energy",
+                f"{usable_batt_kwh:.2f} kWh",
+                f"~{actual_hours_covered:.1f}h night cover",
+            )
+            c_chk3.metric(
+                "PV Daily Gen vs Target",
+                f"{pv_daily_gen_kwh:.2f} kWh/day",
+                f"PV target: {pv_covered_with_grid_kwh:.2f} kWh ({day_grid_assist_pct:.0f}% grid)",
+            )
+            c_chk4.metric(
+                "Inverter / Surge Peak",
+                f"{inv_active_kw_cap:.2f} kW cap",
+                f"Surge peak: {peak_surge_kw:.2f} kW",
+            )
 
             inv_ok = inv_active_kw_cap >= peak_surge_kw
             kwh_ok = usable_batt_kwh >= required_kwh_for_hours
-            pv_day_ok = pv_daily_gen_kwh >= design_daily_kwh
+            pv_day_ok = pv_daily_gen_kwh >= pv_covered_with_grid_kwh
 
             if inv_ok and kwh_ok and pv_day_ok:
                 st.success(
-                    f"All active loads are supported for {storage_hours:g}h on battery storage (peak & energy within limits), "
-                    "and daytime PV covers daily load + charging."
+                    f"Cost-balanced setup verified: battery covers {storage_hours:g}h nighttime demand, "
+                    f"and PV + up to {day_grid_assist_pct:.0f}% daytime grid assist cover daily load."
                 )
             else:
                 fixes = []
                 if not inv_ok:
                     fixes.append(
-                        f"increase inverter capacity above {peak_surge_kw:.2f} kW surge demand or stagger heavy loads (pool/pump/gym/heater)"
+                        f"increase inverter capacity above {peak_surge_kw:.2f} kW surge or stagger heavy loads (pool/pump/gym/heater)"
                     )
                 if not kwh_ok:
                     fixes.append(
                         f"add battery modules (need {required_kwh_for_hours:.2f} kWh usable vs {usable_batt_kwh:.2f} kWh) "
-                        f"or lower target from {storage_hours:g}h to ~{actual_hours_covered:.1f}h / shed non-essential loads"
+                        f"or adjust night hours/share (~{actual_hours_covered:.1f}h possible now)"
                     )
                 if not pv_day_ok:
                     fixes.append(
-                        f"add PV panels (gen {pv_daily_gen_kwh:.2f} kWh/day vs {design_daily_kwh:.2f} kWh/day) "
-                        "or shift heavy loads to sunny daytime hours"
+                        f"add PV panels (gen {pv_daily_gen_kwh:.2f} vs {pv_covered_with_grid_kwh:.2f} kWh/day target) "
+                        "or allow slightly higher daytime grid top-up"
                     )
-                st.warning("Not all loads are fully covered under current settings — adjustments: " + "; ".join(fixes) + ".")
+                st.warning("Optimization gap detected — suggested adjustments: " + "; ".join(fixes) + ".")
 backup_peak_kw = 0.0
 backup_daily_kwh = 0.0
 num_packs = 0
