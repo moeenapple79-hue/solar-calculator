@@ -43,6 +43,17 @@ def get_default_meters() -> pd.DataFrame:
     ])
 
 
+def get_default_meters_for_template(template_key: str) -> pd.DataFrame:
+    if template_key == "villa":
+        return pd.DataFrame([
+            {"Meter": "Meter 1 (3P Main / ATS)", "Phase": "3P", "Amps": 32, "ATS": True},
+            {"Meter": "Meter 2 (1P Lighting / Rooms)", "Phase": "1P", "Amps": 32, "ATS": True},
+            {"Meter": "Meter 3 (1P Pool & Garden)", "Phase": "1P", "Amps": 32, "ATS": False},
+            {"Meter": "Meter 4 (1P Auxiliary / Leisure)", "Phase": "1P", "Amps": 32, "ATS": False},
+        ])
+    return get_default_meters()
+
+
 def phase_max_kw(amps: float, pf: float, v_ln: float = 230.0) -> float:
     return (v_ln * amps * pf) / 1000.0
 
@@ -518,21 +529,31 @@ def evaluate_mppt_table(
             flags = []
             if str_voc_cold > inv_vdc_max:
                 flags.append("Voc > Vmax")
-                critical_issues.append(f"MPPT {idx + 1}: Cold Voc ({str_voc_cold:.1f} V) exceeds inverter max DC voltage ({inv_vdc_max:.0f} V).")
+                critical_issues.append(
+                    f"MPPT {idx + 1}: Cold Voc ({str_voc_cold:.1f} V) exceeds inverter max DC voltage ({inv_vdc_max:.0f} V)."
+                )
             if mppt_isc > mppt_isc_max:
                 flags.append("Isc > Limit")
-                critical_issues.append(f"MPPT {idx + 1}: Short-circuit current ({mppt_isc:.1f} A) exceeds MPPT Isc limit ({mppt_isc_max:.1f} A).")
+                critical_issues.append(
+                    f"MPPT {idx + 1}: Short-circuit current ({mppt_isc:.1f} A) exceeds MPPT Isc limit ({mppt_isc_max:.1f} A)."
+                )
             if n_str > max_str_per_mppt:
                 flags.append("Too Many Strings")
             if str_vmp_hot < mppt_vmin:
                 flags.append("Vmp Low (Summer)")
-                warnings.append(f"MPPT {idx + 1}: Hot Vmp ({str_vmp_hot:.1f} V) drops below MPPT Vmin ({mppt_vmin:.0f} V).")
+                warnings.append(
+                    f"MPPT {idx + 1}: Hot Vmp ({str_vmp_hot:.1f} V) drops below MPPT Vmin ({mppt_vmin:.0f} V)."
+                )
             if str_vmp_cold > mppt_vmax:
                 flags.append("Vmp High (Winter)")
-                warnings.append(f"MPPT {idx + 1}: Cold Vmp ({str_vmp_cold:.1f} V) exceeds MPPT Vmax ({mppt_vmax:.0f} V).")
+                warnings.append(
+                    f"MPPT {idx + 1}: Cold Vmp ({str_vmp_cold:.1f} V) exceeds MPPT Vmax ({mppt_vmax:.0f} V)."
+                )
             if mppt_imp > mppt_imp_max:
                 flags.append("Imp Clipping")
-                warnings.append(f"MPPT {idx + 1}: Operating current ({mppt_imp:.1f} A) exceeds MPPT Imp limit ({mppt_imp_max:.1f} A) — minor clipping.")
+                warnings.append(
+                    f"MPPT {idx + 1}: Operating current ({mppt_imp:.1f} A) exceeds MPPT Imp limit ({mppt_imp_max:.1f} A) — minor clipping."
+                )
             status = "OK" if not flags else " | ".join(flags)
 
         rows.append({
@@ -586,7 +607,7 @@ def calc_cables_and_protection(
     if installed_panels > 0 and panels_per_string > 0:
         str_voc_cold = panels_per_string * v_bounds["voc_cold"]
         str_vmp_hot = panels_per_string * v_bounds["vmp_hot"]
-        gpv_fuse_a = pick_standard_rating(1.5 * panel_isc, GPV_FUSE_RATINGS)
+        gpv_fuse_a = pick_standard_rating(1.56 * panel_isc, GPV_FUSE_RATINGS)
         gpv_fuse_v = 1500 if str_voc_cold > 1000 else (1000 if str_voc_cold > 550 else 600)
         dc_spd_v = pick_standard_rating(1.1 * str_voc_cold, DC_SPD_VOLTAGES)
 
@@ -608,35 +629,37 @@ def calc_cables_and_protection(
             "Voltage": f"{str_vmp_hot:.0f} V DC (Hot)",
             "Design Current (A)": round(panel_imp, 1),
             "Length (m)": dc_len_m,
-            "Parallel Runs": dc_runs,
-            "Circuit Multiplier": total_strings,
             "Recommended Cable": format_cable_label(dc_runs, dc_size, "2 x 1", "Cu Solar (H1Z2Z2-K)"),
             "Cable Ampacity (A)": round(dc_ampacity, 1),
             "Actual VD (%)": round(dc_actual_vd, 2),
             "VD Limit (%)": dc_max_vd_pct,
         })
 
-        fuse_req_note = "Mandatory (>=3 parallel strings/MPPT)" if max_str_on_one_mppt >= 3 else "Optional (<=2 strings/MPPT), good for isolation"
+        fuse_req_note = (
+            "Mandatory (>=3 parallel strings/MPPT)"
+            if max_str_on_one_mppt >= 3
+            else "Optional (<=2 strings/MPPT), good for isolation"
+        )
         prot_rows.append({
             "Device": "DC String Fuse (gPV)",
             "Location": "DC Combiner / String Input",
             "Specification": f"{gpv_fuse_a} A / {gpv_fuse_v} V DC (2-Pole +/-)",
             "Qty": f"{total_strings} sets",
-            "Unit Count": total_strings,
             "Notes": fuse_req_note,
         })
 
         spd_count = active_mppts * 2 if dc_len_m > 10.0 else active_mppts
         spd_qty_note = f"{spd_count} pcs (Roof + Inverter)" if dc_len_m > 10.0 else f"{spd_count} pcs (Inverter side)"
         if dc_len_m > 10.0:
-            bos_notes.append(f"DC cable run ({dc_len_m:.0f} m) exceeds 10 m: install a second DC SPD set close to the PV array.")
+            bos_notes.append(
+                f"DC cable run ({dc_len_m:.0f} m) exceeds 10 m: install a second DC SPD set close to the PV array."
+            )
 
         prot_rows.append({
             "Device": f"DC SPD ({spd_class})",
             "Location": "Each Active MPPT Input",
             "Specification": f"Ucpv >= {dc_spd_v} V DC (3-Pole Y-config)",
             "Qty": spd_qty_note,
-            "Unit Count": spd_count,
             "Notes": f"Sized for Cold Voc = {str_voc_cold:.1f} V",
         })
 
@@ -658,8 +681,6 @@ def calc_cables_and_protection(
             "Voltage": f"{batt_voltage:g} V DC",
             "Design Current (A)": round(batt_max_amps, 1),
             "Length (m)": batt_len_m,
-            "Parallel Runs": b_runs,
-            "Circuit Multiplier": 1,
             "Recommended Cable": format_cable_label(b_runs, b_size, "2 x 1", "Cu Flexible"),
             "Cable Ampacity (A)": round(b_ampacity, 1),
             "Actual VD (%)": round(b_actual_vd, 2),
@@ -671,7 +692,6 @@ def calc_cables_and_protection(
             "Location": "Between Battery Bank & Inverter",
             "Specification": f"{batt_breaker_a} A / {batt_v_rating} V DC (2-Pole)",
             "Qty": "1 pc",
-            "Unit Count": 1,
             "Notes": f"Max continuous discharge: {batt_max_amps:.1f} A",
         })
 
@@ -725,8 +745,6 @@ def calc_cables_and_protection(
             "Voltage": v_label,
             "Design Current (A)": round(i_ac_design, 1),
             "Length (m)": ac_len_m,
-            "Parallel Runs": ac_runs,
-            "Circuit Multiplier": 1,
             "Recommended Cable": format_cable_label(ac_runs, ac_size, cores_desc, mat_short),
             "Cable Ampacity (A)": round(ac_ampacity, 1),
             "Actual VD (%)": round(ac_actual_vd, 2),
@@ -740,7 +758,6 @@ def calc_cables_and_protection(
             "Location": "AC Distribution / Inverter Output",
             "Specification": f"{ac_mcb_a} A / {poles_str}",
             "Qty": f"{mcb_count} pcs" if mcb_count > 1 else "1 pc",
-            "Unit Count": mcb_count,
             "Notes": f"Coordinated with cable Iz = {ac_ampacity:.0f} A",
         })
 
@@ -749,7 +766,6 @@ def calc_cables_and_protection(
             "Location": "Grid / Inverter AC Side",
             "Specification": f"{rcd_spec_a} A / 100–300 mA / Type A ({poles_str})",
             "Qty": "1 pc",
-            "Unit Count": 1,
             "Notes": "Higher sensitivity avoids PV leakage nuisance trips (Type B if no internal 6mA RCMU)",
         })
 
@@ -758,7 +774,6 @@ def calc_cables_and_protection(
             "Location": "Critical Loads / EPS Sub-Panel",
             "Specification": f"{rcd_spec_a} A / 30 mA / Type A ({poles_str})",
             "Qty": "1 pc",
-            "Unit Count": 1,
             "Notes": "30 mA required for personnel electric-shock protection",
         })
 
@@ -767,384 +782,16 @@ def calc_cables_and_protection(
             "Location": "Main AC Distribution Panel",
             "Specification": f"Uc = 275–320 V AC / In >= 20 kA ({poles_str})",
             "Qty": "1 pc",
-            "Unit Count": 1,
             "Notes": "Install with short PE grounding lead (<= 0.5 m)",
         })
 
     return pd.DataFrame(cable_rows), pd.DataFrame(prot_rows), bos_notes
 
 
-def calc_cost_and_roi(
-    installed_panels: int,
-    installed_pv_kwp: float,
-    price_per_panel: float,
-    selected_3p_inv_kw: float,
-    rec_inv_kva: float,
-    pf: float,
-    inv_base_cost: float,
-    inv_cost_per_kw: float,
-    system_mode: str,
-    num_packs: int,
-    price_per_batt_module: float,
-    cable_df: pd.DataFrame,
-    price_pv_cable_m: float,
-    price_batt_cable_m: float,
-    price_ac_cable_m: float,
-    prot_df: pd.DataFrame,
-    price_fuse: float,
-    price_spd: float,
-    price_breaker: float,
-    price_rcd: float,
-    structure_install_pct: float,
-    panel_panel_misc_cost: float,
-    psh: float,
-    pr: float,
-    degradation_pct: float,
-    tariff_per_kwh: float,
-    export_tariff_per_kwh: float,
-    self_consumption_pct: float,
-    backup_daily_kwh: float,
-    design_daily_kwh: float,
-    tariff_escalation_pct: float,
-    discount_rate_pct: float,
-    project_years: int,
-):
-    pv_cost = installed_panels * price_per_panel
-    effective_inv_kw = selected_3p_inv_kw if selected_3p_inv_kw > 0 else (rec_inv_kva * pf)
-    inv_cost = (inv_base_cost + effective_inv_kw * inv_cost_per_kw) if effective_inv_kw > 0 else 0.0
-    batt_cost = (num_packs * price_per_batt_module) if system_mode != "On-Grid (No Battery)" else 0.0
-
-    total_cable_cost = 0.0
-    if not cable_df.empty:
-        for _, r in cable_df.iterrows():
-            circuit = str(r["Circuit"])
-            run_len = float(r["Length (m)"]) * 2.0
-            parallel_runs = int(r["Parallel Runs"])
-            mult = int(r["Circuit Multiplier"])
-            total_meters = run_len * parallel_runs * mult
-            if "PV String" in circuit:
-                rate = price_pv_cable_m
-            elif "Battery" in circuit:
-                rate = price_batt_cable_m
-            else:
-                rate = price_ac_cable_m
-            total_cable_cost += total_meters * rate
-
-    total_prot_cost = 0.0
-    if not prot_df.empty:
-        for _, r in prot_df.iterrows():
-            dev = str(r["Device"])
-            cnt = int(r["Unit Count"])
-            if "Fuse" in dev:
-                rate = price_fuse
-            elif "SPD" in dev:
-                rate = price_spd
-            elif "RCD" in dev:
-                rate = price_rcd
-            else:
-                rate = price_breaker
-            total_prot_cost += cnt * rate
-
-    equip_subtotal = pv_cost + inv_cost + batt_cost + total_cable_cost + total_prot_cost
-    struct_install_cost = equip_subtotal * (structure_install_pct / 100.0)
-    total_capex = equip_subtotal + struct_install_cost + panel_panel_misc_cost
-
-    bom_rows = [
-        {"Category": "PV Modules", "Basis": f"{installed_panels} panels ({installed_pv_kwp:.2f} kWp)", "Cost": round(pv_cost, 2)},
-        {"Category": "Inverter", "Basis": f"~{effective_inv_kw:.2f} kW rated", "Cost": round(inv_cost, 2)},
-        {"Category": "Battery Bank", "Basis": f"{num_packs if system_mode != 'On-Grid (No Battery)' else 0} modules", "Cost": round(batt_cost, 2)},
-        {"Category": "DC & AC Cables", "Basis": f"{len(cable_df)} circuit groups (round-trip)", "Cost": round(total_cable_cost, 2)},
-        {"Category": "Protection & BoS", "Basis": f"{int(prot_df['Unit Count'].sum()) if not prot_df.empty else 0} protection units", "Cost": round(total_prot_cost, 2)},
-        {"Category": "Mounting & Installation", "Basis": f"{structure_install_pct:.0f}% of equipment subtotal", "Cost": round(struct_install_cost, 2)},
-        {"Category": "Combiner Box & Misc.", "Basis": "Fixed BoS allowance", "Cost": round(panel_panel_misc_cost, 2)},
-    ]
-    bom_df = pd.DataFrame(bom_rows)
-
-    annual_gen_y1_kwh = installed_pv_kwp * psh * pr * 365.0
-
-    if system_mode == "Off-Grid (All Loads)":
-        eff_self_cons = 1.0
-    elif system_mode == "Hybrid (Backup Critical Loads)":
-        ratio_est = (backup_daily_kwh / design_daily_kwh) if design_daily_kwh > 0 else 0.5
-        eff_self_cons = min(0.95, max(self_consumption_pct / 100.0, 0.35 + 0.50 * min(1.0, ratio_est)))
-    else:
-        eff_self_cons = self_consumption_pct / 100.0
-
-    self_kwh_y1 = annual_gen_y1_kwh * eff_self_cons
-    export_kwh_y1 = annual_gen_y1_kwh * (1.0 - eff_self_cons)
-    annual_savings_y1 = (self_kwh_y1 * tariff_per_kwh) + (export_kwh_y1 * export_tariff_per_kwh)
-    monthly_savings_y1 = annual_savings_y1 / 12.0
-
-    simple_payback_yrs = (total_capex / annual_savings_y1) if annual_savings_y1 > 0 else float("inf")
-
-    deg_rate = degradation_pct / 100.0
-    esc_rate = tariff_escalation_pct / 100.0
-    disc_rate = discount_rate_pct / 100.0
-
-    cum_simple = -total_capex
-    cum_disc = -total_capex
-    disc_payback_yrs = None
-    prev_cum_disc = -total_capex
-
-    cashflow_rows = []
-    for yr in range(1, project_years + 1):
-        gen_yr = annual_gen_y1_kwh * ((1.0 - deg_rate) ** (yr - 1))
-        tariff_yr = tariff_per_kwh * ((1.0 + esc_rate) ** (yr - 1))
-        exp_tariff_yr = export_tariff_per_kwh * ((1.0 + esc_rate) ** (yr - 1))
-        sav_yr = (gen_yr * eff_self_cons * tariff_yr) + (gen_yr * (1.0 - eff_self_cons) * exp_tariff_yr)
-        disc_sav_yr = sav_yr / ((1.0 + disc_rate) ** yr)
-
-        cum_simple += sav_yr
-        cum_disc += disc_sav_yr
-
-        if disc_payback_yrs is None and cum_disc >= 0 and disc_sav_yr > 0:
-            frac = (-prev_cum_disc) / disc_sav_yr
-            disc_payback_yrs = (yr - 1) + min(1.0, max(0.0, frac))
-        prev_cum_disc = cum_disc
-
-        cashflow_rows.append({
-            "Year": yr,
-            "Generation (kWh)": round(gen_yr, 0),
-            "Annual Savings": round(sav_yr, 2),
-            "Cumulative Savings": round(cum_simple, 2),
-            "Discounted Cum. CF": round(cum_disc, 2),
-        })
-
-    total_lifetime_savings = sum(r["Annual Savings"] for r in cashflow_rows)
-    net_profit_lifetime = total_lifetime_savings - total_capex
-    roi_pct = (net_profit_lifetime / total_capex * 100.0) if total_capex > 0 else 0.0
-
-    return {
-        "total_capex": total_capex,
-        "bom_df": bom_df,
-        "annual_gen_y1_kwh": annual_gen_y1_kwh,
-        "eff_self_cons_pct": eff_self_cons * 100.0,
-        "monthly_savings_y1": monthly_savings_y1,
-        "annual_savings_y1": annual_savings_y1,
-        "simple_payback_yrs": simple_payback_yrs,
-        "disc_payback_yrs": disc_payback_yrs,
-        "total_lifetime_savings": total_lifetime_savings,
-        "net_profit_lifetime": net_profit_lifetime,
-        "roi_pct": roi_pct,
-        "cashflow_df": pd.DataFrame(cashflow_rows),
-    }
-
-
-def evaluate_scenario(
-    name: str,
-    mode: str,
-    autonomy_d: float,
-    fixed_packs: int,
-    fixed_3p_inv: float,
-    self_cons_override: float,
-    active_df: pd.DataFrame,
-    meters_df: pd.DataFrame,
-    diversity: float,
-    pf: float,
-    phase_share_ratio: float,
-    safety_margin: float,
-    design_daily_kwh: float,
-    effective_kw: float,
-    peak_surge_kw: float,
-    psh: float,
-    pr: float,
-    panel_watt: float,
-    panel_imp: float,
-    panel_isc: float,
-    v_bounds: dict,
-    num_mppts_int: int,
-    max_str_int: int,
-    mppt_imp_max: float,
-    mppt_isc_max: float,
-    dod: float,
-    batt_eff: float,
-    inv_eff: float,
-    batt_voltage: float,
-    pack_kwh: float,
-    max_c_rate: float,
-    dc_len_m: float,
-    dc_max_vd_pct: float,
-    batt_len_m: float,
-    batt_max_vd_pct: float,
-    ac_is_3p: bool,
-    ac_len_m: float,
-    ac_max_vd_pct: float,
-    ac_conductor: str,
-    has_lps: bool,
-    price_per_panel: float,
-    inv_base_cost: float,
-    inv_cost_per_kw: float,
-    price_per_batt_module: float,
-    price_pv_cable_m: float,
-    price_batt_cable_m: float,
-    price_ac_cable_m: float,
-    price_fuse: float,
-    price_spd: float,
-    price_breaker: float,
-    price_rcd: float,
-    structure_install_pct: float,
-    panel_panel_misc_cost: float,
-    degradation_pct: float,
-    tariff_per_kwh: float,
-    export_tariff_per_kwh: float,
-    tariff_escalation_pct: float,
-    discount_rate_pct: float,
-    project_years_int: int,
-):
-    sc_off_grid = mode == "Off-Grid (All Loads)"
-    _, _, _, sc_max_3p_kw = balance_loads(
-        active_df.assign(Select=True) if not active_df.empty else active_df,
-        meters_df,
-        diversity,
-        pf,
-        phase_share_ratio,
-        fixed_3p_inv,
-        safety_margin,
-        sc_off_grid,
-    )
-    sc_base_kva = max(effective_kw / pf, peak_surge_kw / 2.0) * safety_margin
-    sc_rec_kva = max(sc_base_kva, sc_max_3p_kw / pf)
-    sc_ref_inv_kw = fixed_3p_inv if fixed_3p_inv > 0 else (sc_rec_kva * pf)
-
-    sc_pv_kwp = (design_daily_kwh / (psh * pr)) * safety_margin if (psh * pr) > 0 else 0.0
-    sc_req_panels = math.ceil((sc_pv_kwp * 1000.0) / panel_watt) if (sc_pv_kwp > 0 and panel_watt > 0) else 0
-    sc_str, sc_pps, _ = suggest_stringing(
-        sc_req_panels,
-        v_bounds["n_min_vmp"],
-        v_bounds["n_max_voc"],
-        num_mppts_int,
-        max_str_int,
-        panel_imp,
-        panel_isc,
-        mppt_imp_max,
-        mppt_isc_max,
-    )
-    sc_panels = sc_str * sc_pps if sc_req_panels > 0 else 0
-    sc_inst_kwp = (sc_panels * panel_watt) / 1000.0
-
-    crit_df = active_df[active_df["Critical"]] if not active_df.empty else active_df
-    crit_daily_kwh = (crit_df["Qty"] * crit_df["Power (W)"] * crit_df["Hours/Day"]).sum() / 1000.0 if not crit_df.empty else 0.0
-    crit_peak_kw = (((crit_df["Qty"] * crit_df["Power (W)"]).sum() / 1000.0) * diversity) if not crit_df.empty else 0.0
-
-    if mode == "On-Grid (No Battery)":
-        sc_backup_daily = 0.0
-        sc_backup_peak = 0.0
-        sc_packs = 0
-        sc_usable_kwh = 0.0
-        resilience_desc = "0% (Grid-only; drops during outage)"
-        backup_hours = 0.0
-    elif mode == "Hybrid (Backup Critical Loads)":
-        sc_backup_daily = crit_daily_kwh
-        sc_backup_peak = crit_peak_kw
-        if fixed_packs > 0:
-            sc_packs = int(fixed_packs)
-        else:
-            denom = dod * batt_eff * inv_eff
-            e_req = (sc_backup_daily * autonomy_d) / denom if denom > 0 else 0.0
-            p_req = (sc_backup_peak / inv_eff) / max_c_rate if (inv_eff * max_c_rate) > 0 else 0.0
-            req_kwh = max(e_req, p_req)
-            sc_packs = math.ceil(req_kwh / pack_kwh) if (req_kwh > 0 and pack_kwh > 0) else 0
-        sc_installed_kwh = sc_packs * pack_kwh
-        sc_usable_kwh = sc_installed_kwh * dod * batt_eff * inv_eff
-        crit_cov = min(100.0, (sc_usable_kwh / sc_backup_daily * 100.0)) if sc_backup_daily > 0 else 100.0
-        resilience_desc = f"Critical loads ({crit_cov:.0f}% of {sc_backup_daily:.1f} kWh/d)"
-        backup_hours = (sc_usable_kwh / sc_backup_peak) if sc_backup_peak > 0 else 0.0
-    else:
-        sc_backup_daily = design_daily_kwh
-        sc_backup_peak = effective_kw
-        if fixed_packs > 0:
-            sc_packs = int(fixed_packs)
-        else:
-            denom = dod * batt_eff * inv_eff
-            e_req = (sc_backup_daily * autonomy_d) / denom if denom > 0 else 0.0
-            p_req = (sc_backup_peak / inv_eff) / max_c_rate if (inv_eff * max_c_rate) > 0 else 0.0
-            req_kwh = max(e_req, p_req)
-            sc_packs = math.ceil(req_kwh / pack_kwh) if (req_kwh > 0 and pack_kwh > 0) else 0
-        sc_installed_kwh = sc_packs * pack_kwh
-        sc_usable_kwh = sc_installed_kwh * dod * batt_eff * inv_eff
-        all_cov = min(100.0, (sc_usable_kwh / sc_backup_daily * 100.0)) if sc_backup_daily > 0 else 100.0
-        resilience_desc = f"All loads ({all_cov:.0f}% of {sc_backup_daily:.1f} kWh/d)"
-        backup_hours = (sc_usable_kwh / sc_backup_peak) if sc_backup_peak > 0 else 0.0
-
-    sc_cable_df, sc_prot_df, _ = calc_cables_and_protection(
-        sc_panels,
-        sc_str,
-        sc_pps,
-        num_mppts_int,
-        panel_imp,
-        panel_isc,
-        v_bounds,
-        dc_len_m,
-        dc_max_vd_pct,
-        mode,
-        sc_backup_peak,
-        inv_eff,
-        batt_voltage,
-        batt_len_m,
-        batt_max_vd_pct,
-        sc_ref_inv_kw,
-        ac_is_3p,
-        pf,
-        phase_share_ratio,
-        ac_len_m,
-        ac_max_vd_pct,
-        ac_conductor,
-        has_lps,
-    )
-
-    sc_fin = calc_cost_and_roi(
-        installed_panels=sc_panels,
-        installed_pv_kwp=sc_inst_kwp,
-        price_per_panel=price_per_panel,
-        selected_3p_inv_kw=fixed_3p_inv,
-        rec_inv_kva=sc_rec_kva,
-        pf=pf,
-        inv_base_cost=inv_base_cost,
-        inv_cost_per_kw=inv_cost_per_kw,
-        system_mode=mode,
-        num_packs=sc_packs,
-        price_per_batt_module=price_per_batt_module,
-        cable_df=sc_cable_df,
-        price_pv_cable_m=price_pv_cable_m,
-        price_batt_cable_m=price_batt_cable_m,
-        price_ac_cable_m=price_ac_cable_m,
-        prot_df=sc_prot_df,
-        price_fuse=price_fuse,
-        price_spd=price_spd,
-        price_breaker=price_breaker,
-        price_rcd=price_rcd,
-        structure_install_pct=structure_install_pct,
-        panel_panel_misc_cost=panel_panel_misc_cost,
-        psh=psh,
-        pr=pr,
-        degradation_pct=degradation_pct,
-        tariff_per_kwh=tariff_per_kwh,
-        export_tariff_per_kwh=export_tariff_per_kwh,
-        self_consumption_pct=self_cons_override,
-        backup_daily_kwh=sc_backup_daily,
-        design_daily_kwh=design_daily_kwh,
-        tariff_escalation_pct=tariff_escalation_pct,
-        discount_rate_pct=discount_rate_pct,
-        project_years=project_years_int,
-    )
-
-    return {
-        "name": name,
-        "mode": mode,
-        "installed_kwh": sc_packs * pack_kwh if mode != "On-Grid (No Battery)" else 0.0,
-        "num_packs": sc_packs if mode != "On-Grid (No Battery)" else 0,
-        "resilience_desc": resilience_desc,
-        "backup_hours": backup_hours,
-        "fin": sc_fin,
-    }
-
-
 def build_excel_report(
     summary_metrics_df: pd.DataFrame,
-    bom_df: pd.DataFrame,
-    cmp_df: pd.DataFrame,
-    cashflow_df: pd.DataFrame,
     loads_df: pd.DataFrame,
+    mppt_df: pd.DataFrame,
     meter_summary_df: pd.DataFrame,
     phase_df: pd.DataFrame,
     cable_df: pd.DataFrame,
@@ -1153,19 +800,12 @@ def build_excel_report(
     output = BytesIO()
     sheets = {
         "Design Summary": summary_metrics_df,
-        "BoM & CAPEX": bom_df,
-        "Scenario Comparison": cmp_df,
-        "Cashflow & ROI": cashflow_df,
         "Loads & PinLock": loads_df,
+        "MPPT Stringing": mppt_df,
         "Meters & Phases": meter_summary_df,
         "Per-Phase (R-S-T)": phase_df,
-        "Cables & Protection": pd.concat(
-            [
-                cable_df.assign(Section="Cable") if not cable_df.empty else pd.DataFrame(),
-                prot_df.assign(Section="Protection") if not prot_df.empty else pd.DataFrame(),
-            ],
-            ignore_index=True,
-        ),
+        "Cables": cable_df,
+        "Protection (BoS)": prot_df,
     }
 
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
@@ -1178,13 +818,3 @@ def build_excel_report(
 
     output.seek(0)
     return output.getvalue()
-
-def get_default_meters_for_template(template_key: str) -> pd.DataFrame:
-    if template_key == "villa":
-        return pd.DataFrame([
-            {"Meter": "Meter 1 (3P Main / ATS)", "Phase": "3P", "Amps": 32, "ATS": True},
-            {"Meter": "Meter 2 (1P Lighting / Rooms)", "Phase": "1P", "Amps": 32, "ATS": True},
-            {"Meter": "Meter 3 (1P Pool & Garden)", "Phase": "1P", "Amps": 32, "ATS": False},
-            {"Meter": "Meter 4 (1P Auxiliary / Leisure)", "Phase": "1P", "Amps": 32, "ATS": False},
-        ])
-    return get_default_meters()
