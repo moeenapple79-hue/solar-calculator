@@ -10,7 +10,7 @@
         {"Select": true, "Appliance": "Auxiliary Heating (Parking / Zone)", "Category": "Villa", "Load Phase": "1P", "Qty": 1, "Power (W)": 1500, "Hours/Day": 3.0, "Surge": 1.5, "Critical": false, "Pin Meter": "Auto", "Pin Phase": "Auto"},
         {"Select": true, "Appliance": "Pool Filtration & Garden Pump", "Category": "Villa", "Load Phase": "1P", "Qty": 1, "Power (W)": 1500, "Hours/Day": 4.5, "Surge": 3.0, "Critical": false, "Pin Meter": "Auto", "Pin Phase": "Auto"},
         {"Select": true, "Appliance": "Leisure / Media / Gym Zone", "Category": "Villa", "Load Phase": "1P", "Qty": 1, "Power (W)": 1200, "Hours/Day": 2.5, "Surge": 2.0, "Critical": false, "Pin Meter": "Auto", "Pin Phase": "Auto"},
-        {"Select": false,"Appliance": "Central Chiller / Heavy HVAC (Optional)", "Category": "Villa", "Load Phase": "3P", "Qty": 1, "Power (W)": 10000, "Hours/Day": 8.0, "Surge": 3.5, "Critical": false, "Pin Meter": "Auto", "Pin Phase": "Auto"}
+        {"Select": false, "Appliance": "Central Chiller / Heavy HVAC (Optional)", "Category": "Villa", "Load Phase": "3P", "Qty": 1, "Power (W)": 10000, "Hours/Day": 8.0, "Surge": 3.5, "Critical": false, "Pin Meter": "Auto", "Pin Phase": "Auto"}
       ]
     },
     "standard_house": {
@@ -34,19 +34,23 @@
     {"Select": true, "Appliance": "3-Phase Motor 5kW", "Category": "Industrial", "Load Phase": "3P", "Qty": 1, "Power (W)": 5000, "Hours/Day": 8.0, "Surge": 4.0, "Critical": false, "Pin Meter": "Auto", "Pin Phase": "Auto"}
   ],
   "panels": [
-    {"name": "Custom / Manual", "watt": 580.0, "voc": 51.4, "vmp": 43.2, "imp": 13.43, "isc": 14.30, "beta_voc": -0.26, "beta_vmp": -0.32, "length_m": 2.278, "width_m": 1.134, "price": 160.0},
-    {"name": "TOPCon 580Wp", "watt": 580.0, "voc": 51.6, "vmp": 43.4, "imp": 13.36, "isc": 14.22, "beta_voc": -0.25, "beta_vmp": -0.29, "length_m": 2.278, "width_m": 1.134, "price": 165.0},
-    {"name": "PERC 550Wp", "watt": 550.0, "voc": 49.8, "vmp": 41.9, "imp": 13.13, "isc": 13.95, "beta_voc": -0.27, "beta_vmp": -0.34, "length_m": 2.279, "width_m": 1.134, "price": 145.0},
-    {"name": "SUNPRO SPDG700-N132M12 (700Wp)","watt": 700.0,"voc": 48.27,"vmp": 40.51,"imp": 17.28,"isc": 18.32,"beta_voc": -0.25,"beta_vmp": -0.30,"length_m": 2.384,"width_m": 1.303,"price": 175.0}
+    {"name": "Custom / Manual", "watt": 580.0, "voc": 51.4, "vmp": 43.2, "imp": 13.43, "isc": 14.30, "beta_voc": -0.26, "beta_vmp": -0.32, "length_m": 2.278, "width_m": 1.134},
+    {"name": "TOPCon 630Wp (N-Type Bifacial)", "watt": 630.0, "voc": 52.8, "vmp": 44.2, "imp": 14.25, "isc": 15.10, "beta_voc": -0.25, "beta_vmp": -0.30, "length_m": 2.382, "width_m": 1.134},
+    {"name": "TOPCon 580Wp", "watt": 580.0, "voc": 51.6, "vmp": 43.4, "imp": 13.36, "isc": 14.22, "beta_voc": -0.25, "beta_vmp": -0.29, "length_m": 2.278, "width_m": 1.134},
+    {"name": "PERC 550Wp", "watt": 550.0, "voc": 49.8, "vmp": 41.9, "imp": 13.13, "isc": 13.95, "beta_voc": -0.27, "beta_vmp": -0.34, "length_m": 2.279, "width_m": 1.134},
+    {"name": "SUNPRO SPDG700-N132M12 (700Wp)", "watt": 700.0, "voc": 48.27, "vmp": 40.51, "imp": 17.28, "isc": 18.32, "beta_voc": -0.25, "beta_vmp": -0.30, "length_m": 2.384, "width_m": 1.303}
   ],
   "inverters": [
-    {"name": "Custom / Manual", "is_3p": true, "rated_kw": 0.0, "vdc_max": 1000.0, "mppt_vmin": 200.0, "mppt_vmax": 850.0, "num_mppts": 2, "max_str_per_mppt": 2, "imp_max": 26.0, "isc_max": 34.0, "phase_share_pct": 50.0, "base_cost": 600.0, "cost_per_kw": 140.0},
-    {"name": "Hybrid 3P 10kW", "is_3p": true, "rated_kw": 10.0, "vdc_max": 1000.0, "mppt_vmin": 180.0, "mppt_vmax": 850.0, "num_mppts": 2, "max_str_per_mppt": 2, "imp_max": 26.0, "isc_max": 40.0, "phase_share_pct": 50.0, "base_cost": 700.0, "cost_per_kw": 150.0},
-    {"name": "Hybrid 3P 15kW", "is_3p": true, "rated_kw": 15.0, "vdc_max": 1000.0, "mppt_vmin": 180.0, "mppt_vmax": 850.0, "num_mppts": 3, "max_str_per_mppt": 2, "imp_max": 30.0, "isc_max": 40.0, "phase_share_pct": 50.0, "base_cost": 800.0, "cost_per_kw": 145.0}
+    {"name": "Custom / Manual", "is_3p": true, "rated_kw": 0.0, "vdc_max": 1000.0, "mppt_vmin": 200.0, "mppt_vmax": 850.0, "num_mppts": 2, "max_str_per_mppt": 2, "imp_max": 26.0, "isc_max": 34.0, "phase_share_pct": 50.0},
+    {"name": "Hybrid 3P 10kW", "is_3p": true, "rated_kw": 10.0, "vdc_max": 1000.0, "mppt_vmin": 180.0, "mppt_vmax": 850.0, "num_mppts": 2, "max_str_per_mppt": 2, "imp_max": 26.0, "isc_max": 40.0, "phase_share_pct": 50.0},
+    {"name": "Hybrid 3P 15kW", "is_3p": true, "rated_kw": 15.0, "vdc_max": 1000.0, "mppt_vmin": 180.0, "mppt_vmax": 850.0, "num_mppts": 3, "max_str_per_mppt": 2, "imp_max": 30.0, "isc_max": 40.0, "phase_share_pct": 50.0},
+    {"name": "RAIMAX Hybrid 3P 25kW", "is_3p": true, "rated_kw": 25.0, "vdc_max": 1000.0, "mppt_vmin": 200.0, "mppt_vmax": 850.0, "num_mppts": 3, "max_str_per_mppt": 2, "imp_max": 30.0, "isc_max": 40.0, "phase_share_pct": 50.0}
   ],
   "batteries": [
-    {"name": "Custom / Manual", "voltage": 51.2, "module_kwh": 5.12, "max_c_rate": 0.5, "dod": 0.85, "eff": 0.95, "price": 1350.0},
-    {"name": "LiFePO4 51.2V 100Ah (5.12kWh)", "voltage": 51.2, "module_kwh": 5.12, "max_c_rate": 0.5, "dod": 0.90, "eff": 0.95, "price": 1350.0},
-    {"name": "HV Rack Module 5.0kWh", "voltage": 200.0, "module_kwh": 5.0, "max_c_rate": 0.8, "dod": 0.90, "eff": 0.96, "price": 1500.0}
+    {"name": "Custom / Manual", "voltage": 51.2, "module_kwh": 5.12, "max_c_rate": 0.5, "dod": 0.85, "eff": 0.95},
+    {"name": "RAIMAX HV LiFePO4 15kWh (400V)", "voltage": 400.0, "module_kwh": 15.0, "max_c_rate": 0.8, "dod": 0.90, "eff": 0.96},
+    {"name": "RAIMAX LV LiFePO4 15kWh (51.2V)", "voltage": 51.2, "module_kwh": 15.0, "max_c_rate": 0.5, "dod": 0.90, "eff": 0.95},
+    {"name": "LiFePO4 51.2V 100Ah (5.12kWh)", "voltage": 51.2, "module_kwh": 5.12, "max_c_rate": 0.5, "dod": 0.90, "eff": 0.95},
+    {"name": "HV Rack Module 5.0kWh", "voltage": 200.0, "module_kwh": 5.0, "max_c_rate": 0.8, "dod": 0.90, "eff": 0.96}
   ]
 }
