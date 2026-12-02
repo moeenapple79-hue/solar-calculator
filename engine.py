@@ -818,3 +818,15 @@ def build_excel_report(
 
     output.seek(0)
     return output.getvalue()
+
+
+STANDARD_INVERTER_KW = [3, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60, 80, 100]
+
+
+def pick_standard_inverter_kw(required_kw: float) -> float:
+    if required_kw <= 0:
+        return 0.0
+    for rating in STANDARD_INVERTER_KW:
+        if rating >= required_kw:
+            return float(rating)
+    return float(math.ceil(required_kw / 10.0) * 10)
