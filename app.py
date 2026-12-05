@@ -421,10 +421,40 @@ summary_df, phase_df, unassigned, max_req_3p_inv_kw = balance_loads(
     off_grid_mode,
 )
 
-base_inv_kva = max(effective_kw / pf, peak_surge_kw / 2.0) * safety_margin
-rec_inv_kva = max(base_inv_kva, max_req_3p_inv_kw / pf)
+inv_surge_factor = 2.0  # Instantaneous inverter surge overload capability (e.g. 2.0x rated power)
+
+motor_loads_df = active[active["Surge"] > 1.5].copy() if not active.empty else pd.DataFrame()
+max_motor_surge_kw = (
+    (motor_loads_df["Qty"] * motor_loads_df["Power (W)"] * motor_loads_df["Surge"]).max() / 1000.0
+    if not motor_loads_df.empty
+    else 0.0
+)
+min_inv_kw_from_motor_surge = (
+    (max_motor_surge_kw / inv_surge_factor) * safety_margin
+    if max_motor_surge_kw > 0
+    else 0.0
+)
+
+base_inv_kva = max(
+    effective_kw / pf if pf > 0 else effective_kw,
+    peak_surge_kw / inv_surge_factor,
+    min_inv_kw_from_motor_surge / pf if pf > 0 else min_inv_kw_from_motor_surge,
+) * safety_margin
+
+rec_inv_kva = max(base_inv_kva, max_req_3p_inv_kw / pf if pf > 0 else max_req_3p_inv_kw)
 ref_inv_kw = selected_3p_inv_kw if selected_3p_inv_kw > 0 else (rec_inv_kva * pf)
 proposed_inv_kw = selected_3p_inv_kw if selected_3p_inv_kw > 0 else pick_standard_inverter_kw(ref_inv_kw)
+
+if selected_3p_inv_kw > 0:
+    inv_sizing_driver = f"Fixed User/Preset Rating ({selected_3p_inv_kw:g} kW)"
+elif (max_req_3p_inv_kw / pf if pf > 0 else max_req_3p_inv_kw) >= base_inv_kva and max_req_3p_inv_kw > 0:
+    inv_sizing_driver = "3-Phase Load Imbalance Limit"
+elif min_inv_kw_from_motor_surge > 0 and (min_inv_kw_from_motor_surge / pf) >= ((peak_surge_kw / inv_surge_factor) * safety_margin):
+    inv_sizing_driver = f"Heavy Motor Starting Surge ({max_motor_surge_kw:.1f} kW peak)"
+elif (peak_surge_kw / inv_surge_factor) > (effective_kw / pf if pf > 0 else effective_kw):
+    inv_sizing_driver = "System Surge Peak (2x Overload)"
+else:
+    inv_sizing_driver = "Diversified Continuous Peak"
 
 v_bounds = calc_string_voltage_bounds(
     panel_voc,
@@ -454,6 +484,17 @@ auto_strings, auto_p_per_s, feasible = suggest_stringing(
 mppt_df = pd.DataFrame()
 with tab_pv:
     st.subheader("PV Array & Inverter Overview")
+    if max_motor_surge_kw > 0:
+        inv_peak_surge_cap_kw = proposed_inv_kw * inv_surge_factor
+        st.caption(
+            f"Governing Inverter Criterion: **{inv_sizing_driver}** | "
+            f"Max Motor Surge Peak: **{max_motor_surge_kw:.1f} kW** vs. Inverter Surge Cap (~{inv_peak_surge_cap_kw:.1f} kW)"
+        )
+        if max_motor_surge_kw > inv_peak_surge_cap_kw:
+            st.warning(
+                f"Heavy motor starting peak ({max_motor_surge_kw:.1f} kW) exceeds {inv_surge_factor:g}x surge capability "
+                f"of a {proposed_inv_kw:g} kW inverter ({inv_peak_surge_cap_kw:.1f} kW): consider a larger inverter or soft-starter/VFD."
+            )
     m1, m2, m3, m4, m5 = st.columns(5)
     m1.metric("Daily Energy (Design)", f"{design_daily_kwh:.1f} kWh")
     m2.metric("Performance Ratio (PR)", f"{pr * 100:.1f}%")
@@ -735,9 +776,9 @@ with tab_report:
         {
             "Section": "4. Inverter Sizing",
             "Parameter": "Proposed Commercial Inverter",
-            "Formula / Basis": f"max({effective_kw:.2f}/{pf:.2f}, {peak_surge_kw:.2f}/2)×{safety_margin:.2f} vs 3P_Unbal({max_req_3p_inv_kw:.2f}/{pf:.2f})",
+            "Formula / Basis": f"max({effective_kw:.2f}/{pf:.2f}, {peak_surge_kw:.2f}/2, MotorSurge={max_motor_surge_kw:.2f}kW/2)×{safety_margin:.2f} vs 3P_Unbal",
             "Value": f"{proposed_inv_kw:g} kW",
-            "Unit / Note": f"Min Calc: {rec_inv_kva:.2f} kVA | {int(num_mppts)} MPPTs",
+            "Unit / Note": f"Min Calc: {rec_inv_kva:.2f} kVA | Governing: {inv_sizing_driver}",
         },
         {
             "Section": "5. Battery Bank Sizing",
