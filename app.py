@@ -20,10 +20,10 @@ st.set_page_config(page_title="Solar PV, Battery & Proposal Generator", layout="
 
 DEFAULT_TEMPLATE_KEY = "standard_house"
 FIXED_FONT_NAME = "Tahoma"
-FIXED_PROPOSAL_TITLE = "پروپوزال فنی"
+FIXED_PROPOSAL_TITLE = "Technical Proposal"
 FIXED_PROPOSAL_SUBTITLE_EN = "TECHNICAL PROPOSAL"
-FIXED_PROVIDER_COMPANY = "شرکت پایش انرژی مبنا"
-FIXED_PROVIDER_BRAND = "برند راهکارهای ذخیره‌سازی انرژی: RAIMAX"
+FIXED_PROVIDER_COMPANY = "Payesh Energy Mabna Co."
+FIXED_PROVIDER_BRAND = "Energy Storage Brand: RAIMAX"
 FIXED_PROVIDER_WEBSITE = "www.payesh.energy"
 FIXED_PROVIDER_EMAIL = "info@payesh.energy"
 FIXED_PROVIDER_PHONE = "+98 21 91 07 0148"
@@ -38,7 +38,7 @@ INV_RATIO_PROFILES = {
 
 def _is_excluded_chiller(name: str) -> bool:
     s = str(name).lower()
-    return ("chiller" in s) or ("چیلر" in s)
+    return "chiller" in s
 
 
 def _prepare_loads_df(df: pd.DataFrame) -> pd.DataFrame:
@@ -193,7 +193,7 @@ with st.sidebar:
                 value=12.0,
                 step=1.0,
                 key="storage_hours_input",
-                help="مدت زمان بدون تابش یا قطعی برق که باتری فقط بارهای ضروری (Critical) را تغذیه کند.",
+                help="Duration without solar generation or grid power where battery supplies critical loads.",
             )
             autonomy_days = storage_hours / 24.0
 
@@ -201,7 +201,7 @@ with st.sidebar:
                 "Battery-to-Inverter Sizing Rule",
                 list(INV_RATIO_PROFILES.keys()),
                 index=1,
-                help="قاعده تجربی نسبت ظرفیت باتری به توان اینورتر (1x اضطراری، 1.5x محتاط، 2x پرمصرف).",
+                help="Minimum battery capacity ratio relative to inverter rating (1.0x emergency, 1.5x standard/cautious, 2.0x heavy user).",
             )
             inv_ratio_mult = INV_RATIO_PROFILES[inv_ratio_profile]
 
@@ -349,21 +349,21 @@ with tab_loads:
     with col_loads:
         st.subheader("Appliances & Pin/Lock Loads")
 
-        with st.expander("➕ افزودن سریع بار جدید (Quick Add Load)", expanded=False):
+        with st.expander("Quick Add Load", expanded=False):
             with st.form("quick_add_load_form", clear_on_submit=True):
                 q1, q2, q3, q4 = st.columns([2.0, 1.0, 1.0, 1.0])
-                new_app_name = q1.text_input("نام تجهیز (Appliance)", placeholder="مثلاً: کولر گازی یا پمپ آب")
-                new_app_cat = q2.selectbox("دسته", ["Building", "Rooms", "Outdoor", "Pool", "Parking", "HVAC", "Other"])
-                new_app_phase = q3.selectbox("فاز", ["1P", "3P"])
-                new_app_qty = q4.number_input("تعداد", min_value=1, value=1, step=1)
+                new_app_name = q1.text_input("Appliance", placeholder="e.g. AC Unit or Water Pump")
+                new_app_cat = q2.selectbox("Category", ["Building", "Rooms", "Outdoor", "Pool", "Parking", "HVAC", "Other"])
+                new_app_phase = q3.selectbox("Phase", ["1P", "3P"])
+                new_app_qty = q4.number_input("Qty", min_value=1, value=1, step=1)
 
                 q5, q6, q7, q8 = st.columns([1.0, 1.0, 1.0, 1.0])
-                new_app_w = q5.number_input("توان (W)", min_value=0.0, value=1000.0, step=50.0)
-                new_app_hrs = q6.number_input("ساعت/روز", min_value=0.0, max_value=24.0, value=4.0, step=0.5)
+                new_app_w = q5.number_input("Power (W)", min_value=0.0, value=1000.0, step=50.0)
+                new_app_hrs = q6.number_input("Hours/Day", min_value=0.0, max_value=24.0, value=4.0, step=0.5)
                 new_app_surge = q7.number_input("Surge", min_value=1.0, max_value=6.0, value=1.0, step=0.5)
                 new_app_crit = q8.checkbox("Critical (ATS)", value=True)
 
-                submitted_load = st.form_submit_button("افزودن بار به لیست", use_container_width=True)
+                submitted_load = st.form_submit_button("Add Load", use_container_width=True)
                 if submitted_load and new_app_name.strip():
                     new_row = {
                         "Select": True,
@@ -406,7 +406,6 @@ with tab_loads:
         )
         st.session_state["loads_df"] = edited_loads.copy()
 
-# -------------------- CLEAN & NORMALIZE LOADS --------------------
 loads_clean = edited_loads.dropna(subset=["Appliance"]).copy()
 loads_clean["Select"] = loads_clean["Select"].fillna(False).astype(bool)
 loads_clean["Load Phase"] = loads_clean["Load Phase"].fillna("1P").astype(str)
@@ -462,7 +461,7 @@ summary_df, phase_df, unassigned, max_req_3p_inv_kw = balance_loads(
     off_grid_mode,
 )
 
-inv_surge_factor = 2.0  # Instantaneous inverter surge overload capability (e.g. 2.0x rated power)
+inv_surge_factor = 2.0
 
 motor_loads_df = active[active["Surge"] > 1.5].copy() if not active.empty else pd.DataFrame()
 max_motor_surge_kw = (
@@ -574,9 +573,9 @@ with tab_pv:
     p1, p2, p3, p4, p5 = st.columns(5)
     p1.metric("Panels (Installed / Req)", f"{installed_panels} / {req_panels}")
     p2.metric("Installed DC Array", f"{installed_pv_kwp:.2f} kWp", f"DC/AC: {dc_ac_ratio:.2f}")
-    p3.metric("Net Panel Area", f"{net_area_m2:.1f} m²")
-    p4.metric("Required Roof Area", f"{req_roof_m2:.1f} m²", f"Factor x{area_factor:.2f}")
-    p5.metric("String Voltage Window", f"{v_bounds['n_min_vmp']}–{v_bounds['n_max_voc']} pcs", f"Voc@{t_amb_min:g}°C: {v_bounds['voc_cold']:.1f}V")
+    p3.metric("Net Panel Area", f"{net_area_m2:.1f} m2")
+    p4.metric("Required Roof Area", f"{req_roof_m2:.1f} m2", f"Factor x{area_factor:.2f}")
+    p5.metric("String Voltage Window", f"{v_bounds['n_min_vmp']}-{v_bounds['n_max_voc']} pcs", f"Voc@{t_amb_min:g}C: {v_bounds['voc_cold']:.1f}V")
 
     if installed_panels > 0:
         mppt_df, mppt_criticals, mppt_warnings = evaluate_mppt_table(
@@ -623,7 +622,6 @@ with tab_batt:
         denom = dod * batt_eff * inv_eff
         batt_kwh_energy = backup_required_kwh_raw / denom if denom > 0 else 0.0
 
-        # Discharge power check: required DC battery discharge power vs. single-module continuous discharge capability
         req_dc_discharge_kw = max(backup_peak_kw / inv_eff, proposed_inv_kw) if inv_eff > 0 else proposed_inv_kw
         if per_module_discharge_kw > 0:
             min_modules_for_power = math.ceil(req_dc_discharge_kw / per_module_discharge_kw)
@@ -631,15 +629,15 @@ with tab_batt:
         else:
             batt_kwh_power = 0.0
 
-        # Inverter-ratio rule (1x emergency, 1.5x cautious, 2x heavy user)
-        batt_kwh_inv_ratio = proposed_inv_kw * inv_ratio_mult if inv_ratio_mult > 0 else 0.0
+        batt_kwh_inv_ratio = (proposed_inv_kw * inv_ratio_mult) if (proposed_inv_kw > 0 and inv_ratio_mult > 0) else 0.0
 
         req_batt_kwh = max(batt_kwh_energy, batt_kwh_power, batt_kwh_inv_ratio)
-        if req_batt_kwh == 0.0:
+
+        if req_batt_kwh <= 0:
             batt_sizing_driver = "None"
-        elif req_batt_kwh == batt_kwh_inv_ratio and batt_kwh_inv_ratio > 0:
+        elif math.isclose(req_batt_kwh, batt_kwh_inv_ratio, rel_tol=1e-6) and batt_kwh_inv_ratio > 0:
             batt_sizing_driver = f"Inverter Ratio ({inv_ratio_profile})"
-        elif req_batt_kwh == batt_kwh_power and batt_kwh_power > 0:
+        elif math.isclose(req_batt_kwh, batt_kwh_power, rel_tol=1e-6) and batt_kwh_power > 0:
             batt_sizing_driver = f"Discharge Power / C-Rate ({per_module_discharge_kw:.1f} kW/mod)"
         else:
             batt_sizing_driver = "Night/Outage Energy Autonomy"
@@ -666,11 +664,11 @@ with tab_batt:
             f"Usable AC: {usable_batt_kwh:.2f} kWh",
         )
         st.caption(
-    f"Sizing Breakdown -> Energy: **{batt_kwh_energy:.2f} kWh** | "
-    f"Discharge/C-Rate: **{batt_kwh_power:.2f} kWh** | "
-    f"Inverter Ratio ({inv_ratio_mult:g}x of {proposed_inv_kw:g} kW): **{batt_kwh_inv_ratio:.2f} kWh** | "
-    f"Raw Required: **{req_batt_kwh:.2f} kWh**"
-)
+            f"Sizing Breakdown -> Energy: **{batt_kwh_energy:.2f} kWh** | "
+            f"Discharge/C-Rate: **{batt_kwh_power:.2f} kWh** | "
+            f"Inverter Ratio ({inv_ratio_mult:g}x of {proposed_inv_kw:g} kW): **{batt_kwh_inv_ratio:.2f} kWh** | "
+            f"Raw Required: **{req_batt_kwh:.2f} kWh**"
+        )
 
         if total_batt_discharge_kw < proposed_inv_kw and num_packs > 0:
             st.warning(
@@ -713,37 +711,43 @@ with tab_bos:
 with kpi_container:
     k1, k2, k3, k4, k5 = st.columns(5)
     k1.metric("Daily Energy", f"{design_daily_kwh:.1f} kWh/d", f"PV Gen: {pv_daily_gen_kwh:.0f} kWh/d")
-    k2.metric("Installed PV", f"{installed_pv_kwp:.2f} kWp", f"{installed_panels} × {panel_watt:g}W")
+    k2.metric("Installed PV", f"{installed_pv_kwp:.2f} kWp", f"{installed_panels} x {panel_watt:g}W")
     k3.metric("Proposed Inverter", f"{proposed_inv_kw:g} kW", f"Min: {rec_inv_kva:.1f} kVA")
     k4.metric("Battery Bank", f"{installed_kwh:.1f} kWh" if system_mode != "On-Grid (No Battery)" else "None", f"{num_packs} modules ({total_batt_discharge_kw:.1f} kW)" if system_mode != "On-Grid (No Battery)" else "On-Grid")
-    k5.metric("Required Roof", f"{req_roof_m2:.1f} m²", f"Net: {net_area_m2:.1f} m²")
+    k5.metric("Required Roof", f"{req_roof_m2:.1f} m2", f"Net: {net_area_m2:.1f} m2")
 
 with tab_proposal:
-    st.subheader("تولید پروپوزال فنی فارسی (Word / DOCX)")
+    st.subheader("Technical Proposal Generator (DOCX)")
     p_col1, p_col2 = st.columns(2)
     with p_col1:
-        prop_client_name = st.text_input("مشتری / کارفرما", value="جناب آقای ...")
-        prop_project_title = st.text_input("عنوان پروژه", value="سیستم خورشیدی ساختمان مسکونی")
-        prop_location = st.text_input("محل پروژه", value="تهران")
+        prop_client_name = st.text_input("Client Name", value="Client")
+        prop_project_title = st.text_input("Project Title", value="Residential Solar PV System")
+        prop_location = st.text_input("Project Location", value="Tehran")
     with p_col2:
-        prop_contact = st.text_input("شخص تماس", value="")
-        prop_number = st.text_input("شماره پیشنهاد / تماس", value="")
-        prop_date = st.text_input("تاریخ پیشنهاد (شمسی)", value="1405/09/14")
+        prop_contact = st.text_input("Contact Person", value="")
+        prop_number = st.text_input("Proposal Number", value="")
+        prop_date = st.text_input("Proposal Date", value="1405/09/14")
 
     auto_excluded_raw = excluded_df["Appliance"].tolist() if not excluded_df.empty else []
-    default_excluded_fa = "چیلر مرکزی" if any(_is_excluded_chiller(n) for n in auto_excluded_raw) else "، ".join(auto_excluded_raw)
+    default_excluded_en = (
+        "Central Chiller"
+        if any(_is_excluded_chiller(n) for n in auto_excluded_raw)
+        else ", ".join(str(x) for x in auto_excluded_raw)
+    )
 
     o_col1, o_col2, o_col3, o_col4 = st.columns([1.5, 1.0, 1.0, 1.0])
     with o_col1:
-        prop_excluded_fa = st.text_input("بارهای خارج از سایزینگ", value=default_excluded_fa)
+        prop_excluded_fa = st.text_input("Excluded Loads", value=default_excluded_en)
     with o_col2:
-        included_solar_cable_m = int(st.number_input("کابل Solar مشمول (متر)", min_value=0, max_value=500, value=50, step=10))
+        included_solar_cable_m = int(
+            st.number_input("Included Solar Cable (m)", min_value=0, max_value=500, value=50, step=10)
+        )
     with o_col3:
-        gen_range_pct = st.number_input("نوسان تولید روزانه (±%)", min_value=0, max_value=25, value=6, step=1)
+        gen_range_pct = st.number_input("Daily Gen Variance (+/- %)", min_value=0, max_value=25, value=6, step=1)
     with o_col4:
-        prepared_by = st.text_input("مسئول تهیه", value="")
+        prepared_by = st.text_input("Prepared By", value="")
 
-    include_appendix = st.checkbox("افزودن پیوست مهندسی در صفحه پایانی", value=False)
+    include_appendix = st.checkbox("Include Engineering Appendix", value=False)
     daily_gen_min = max(0.0, round(pv_daily_gen_kwh * (1.0 - gen_range_pct / 100.0)))
     daily_gen_max = max(daily_gen_min, round(pv_daily_gen_kwh * (1.0 + gen_range_pct / 100.0)))
 
@@ -785,7 +789,7 @@ with tab_proposal:
     )
 
     st.download_button(
-        label="دانلود پروپوزال فنی فارسی (.docx)",
+        label="Download Technical Proposal (.docx)",
         data=proposal_bytes,
         file_name="Technical_Solar_Proposal_RAIMAX.docx",
         mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -795,6 +799,11 @@ with tab_proposal:
 
 with tab_report:
     st.subheader("Engineering Audit Trail: Assumptions, Formulas & Step-by-Step Sizing")
+    st.caption(
+        "Complete breakdown of site assumptions, derating factors, formulas, "
+        "and governing sizing criteria exported directly to the Excel report."
+    )
+
     non_crit_or_day_kwh = max(0.0, design_daily_kwh - backup_required_kwh_raw)
     denom_batt = dod * batt_eff * inv_eff
 
@@ -802,36 +811,40 @@ with tab_report:
         {
             "Section": "1. Site & General Assumptions",
             "Parameter": "Building Profile & Architecture",
-            "Formula / Basis": "User Selection",
+            "Formula / Basis": "Template & Mode Selection",
             "Value": f"{tpl_labels.get(selected_tpl, selected_tpl)} | {system_mode}",
-            "Unit / Note": "Critical loads isolated for battery backup",
+            "Unit / Note": f"PSH = {psh:.2f} | Diversity = {diversity:.2f} | PF = {pf:.2f} | Margin = x{safety_margin:.2f}",
         },
         {
             "Section": "2. Load & Daily Energy Balance",
-            "Parameter": "Total Daily Energy Demand",
-            "Formula / Basis": "Σ (Qty × Power_W × Hours/Day) / 1000",
-            "Value": f"{design_daily_kwh:.2f}",
-            "Unit / Note": f"PV Day/Non-Crit: {non_crit_or_day_kwh:.2f} kWh | Critical Backup: {backup_required_kwh_raw:.2f} kWh",
+            "Parameter": "Total Daily Energy & Night/Outage Split",
+            "Formula / Basis": "Sum(Qty * Power_W * Hours/Day) / 1000 vs. Critical Backup",
+            "Value": f"{design_daily_kwh:.2f} kWh/day",
+            "Unit / Note": f"Direct PV (Day/Non-Crit): {non_crit_or_day_kwh:.2f} kWh | Critical Backup: {backup_required_kwh_raw:.2f} kWh",
         },
         {
             "Section": "3. PV Array & Losses (PR)",
-            "Parameter": "Performance Ratio & Installed PV",
-            "Formula / Basis": f"PR = {pr:.4f} | ({design_daily_kwh:.2f} / ({psh:.2f} × {pr:.4f})) × {safety_margin:.2f}",
+            "Parameter": "Performance Ratio & Installed Array",
+            "Formula / Basis": f"PR = {pr:.4f} | Req = ({design_daily_kwh:.2f} / ({psh:.2f} * {pr:.4f})) * {safety_margin:.2f}",
             "Value": f"{installed_pv_kwp:.2f} kWp ({installed_panels} panels)",
-            "Unit / Note": f"Req: {pv_kwp:.2f} kWp ({req_panels} panels) | Roof: {req_roof_m2:.1f} m²",
+            "Unit / Note": f"Req: {pv_kwp:.2f} kWp ({req_panels} panels) | Roof: {req_roof_m2:.1f} m2 | DC/AC: {dc_ac_ratio:.2f}",
         },
         {
             "Section": "4. Inverter Sizing",
             "Parameter": "Proposed Commercial Inverter",
-            "Formula / Basis": f"max({effective_kw:.2f}/{pf:.2f}, {peak_surge_kw:.2f}/2, MotorSurge={max_motor_surge_kw:.2f}kW/2)×{safety_margin:.2f} vs 3P_Unbal",
+            "Formula / Basis": f"max({effective_kw:.2f}/{pf:.2f}, {peak_surge_kw:.2f}/2, MotorSurge={max_motor_surge_kw:.2f}kW/2)*{safety_margin:.2f} vs 3P_Unbal",
             "Value": f"{proposed_inv_kw:g} kW",
             "Unit / Note": f"Min Calc: {rec_inv_kva:.2f} kVA | Governing: {inv_sizing_driver}",
         },
         {
             "Section": "5. Battery Bank Sizing",
             "Parameter": "Energy vs. Discharge Power vs. Inverter Ratio",
-            "Formula / Basis": f"E={batt_kwh_energy:.2f} kWh | P_disch={batt_kwh_power:.2f} kWh ({per_module_discharge_kw:.1f} kW/mod) | InvRatio={batt_kwh_inv_ratio:.2f} kWh",
-            "Value": f"{installed_kwh:.2f} kWh ({num_packs} × {pack_kwh:g} kWh)",
+            "Formula / Basis": (
+                f"E={batt_kwh_energy:.2f} kWh (eta_rt={denom_batt*100:.1f}%) | "
+                f"P_disch={batt_kwh_power:.2f} kWh ({per_module_discharge_kw:.1f} kW/mod) | "
+                f"InvRatio={batt_kwh_inv_ratio:.2f} kWh"
+            ),
+            "Value": f"{installed_kwh:.2f} kWh ({num_packs} x {pack_kwh:g} kWh)",
             "Unit / Note": f"Governing: {batt_sizing_driver} | Max Bank Discharge: {total_batt_discharge_kw:.1f} kW",
         },
     ]
