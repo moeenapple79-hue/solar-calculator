@@ -28,6 +28,13 @@ FIXED_PROVIDER_WEBSITE = "www.payesh.energy"
 FIXED_PROVIDER_EMAIL = "info@payesh.energy"
 FIXED_PROVIDER_PHONE = "+98 21 91 07 0148"
 
+INV_RATIO_PROFILES = {
+    "Emergency (1.0x Inverter)": 1.0,
+    "Standard / Cautious (1.5x Inverter)": 1.5,
+    "Heavy User (2.0x Inverter)": 2.0,
+    "Energy & C-Rate Only (No Inv. Lock)": 0.0,
+}
+
 
 def _is_excluded_chiller(name: str) -> bool:
     s = str(name).lower()
@@ -136,6 +143,7 @@ def _on_template_change():
 
 st.title("Solar PV, Inverter, Battery & Proposal Generator")
 
+# Fixed engineering & site constants
 night_load_share_pct = 45.0
 grid_assist_kw = 3.0
 grid_assist_hours = 2.0
@@ -157,14 +165,18 @@ has_lps = False
 use_bill = False
 monthly_bill_kwh = 0.0
 
-storage_hours = 6.0
+# Sizing defaults
+storage_hours = 12.0
 autonomy_days = storage_hours / 24.0
 dod = 0.85
 batt_eff = 0.95
 batt_voltage = 51.2
 pack_kwh = 5.12
 max_c_rate = 0.5
+per_module_discharge_kw = pack_kwh * max_c_rate
 batt_len_m = 3.0
+inv_ratio_profile = "Standard / Cautious (1.5x Inverter)"
+inv_ratio_mult = 1.5
 
 with st.sidebar:
     with st.expander("1. System & Battery", expanded=True):
@@ -181,9 +193,17 @@ with st.sidebar:
                 value=12.0,
                 step=1.0,
                 key="storage_hours_input",
-                help="مدت زمان بدون تابش خورشید یا قطعی برق که باتری باید فقط بارهای ضروری (Critical) را تغذیه کند.",
+                help="مدت زمان بدون تابش یا قطعی برق که باتری فقط بارهای ضروری (Critical) را تغذیه کند.",
             )
             autonomy_days = storage_hours / 24.0
+
+            inv_ratio_profile = st.selectbox(
+                "Battery-to-Inverter Sizing Rule",
+                list(INV_RATIO_PROFILES.keys()),
+                index=1,
+                help="قاعده تجربی نسبت ظرفیت باتری به توان اینورتر (1x اضطراری، 1.5x محتاط، 2x پرمصرف).",
+            )
+            inv_ratio_mult = INV_RATIO_PROFILES[inv_ratio_profile]
 
             batt_preset_name = st.selectbox("Battery Preset", list(batt_map.keys()), index=0)
             b_pre = batt_map[batt_preset_name]
@@ -207,6 +227,11 @@ with st.sidebar:
                 key=f"batt_kwh_{batt_preset_name}",
             )
             max_c_rate = float(b_pre.get("max_c_rate", 0.5))
+            if "max_discharge_kw" in b_pre and float(b_pre["max_discharge_kw"]) > 0:
+                per_module_discharge_kw = float(b_pre["max_discharge_kw"])
+            else:
+                per_module_discharge_kw = pack_kwh * max_c_rate
+
             batt_len_m = st.number_input("Battery Cable Length — One-Way (m)", min_value=0.5, value=3.0, step=0.5)
 
     with st.expander("2. PV Panel, Site Temp & Roof", expanded=False):
@@ -295,7 +320,7 @@ with tab_loads:
         format_func=lambda k: tpl_labels.get(k, k),
         on_change=_on_template_change,
     )
-    st.caption("Backup Max Hours: 0 = uses system Target Storage Duration; set a number (e.g. 4h) to cap that load's backup runtime.")
+    st.caption("Backup Max Hours: 0 = uses Night/Outage Backup Duration; set a number (e.g. 4h) to cap that load's backup runtime.")
 
     col_loads, col_meters = st.columns([1.9, 1.0])
 
@@ -336,7 +361,7 @@ with tab_loads:
                 "Qty": st.column_config.NumberColumn("Qty", min_value=1, step=1),
                 "Power (W)": st.column_config.NumberColumn("Power (W)", min_value=0, step=50),
                 "Hours/Day": st.column_config.NumberColumn("Hours/Day", min_value=0.0, max_value=24.0, step=0.5),
-                "Backup Max Hours": st.column_config.NumberColumn("Backup Max Hours (0=Auto)", min_value=0.0, max_value=336.0, step=0.5),
+                "Backup Max Hours": st.column_config.NumberColumn("Backup Max Hours (0=Auto)", min_value=0.0, max_value=72.0, step=0.5),
                 "Surge": st.column_config.NumberColumn("Surge", min_value=1.0, max_value=6.0, step=0.5),
                 "Critical": st.column_config.CheckboxColumn("Critical (ATS)"),
                 "Pin Meter": st.column_config.SelectboxColumn("Pin Meter", options=meter_choices),
@@ -489,10 +514,15 @@ num_packs = 0
 installed_kwh = 0.0
 req_batt_kwh = 0.0
 usable_batt_kwh = 0.0
+total_batt_discharge_kw = 0.0
+batt_kwh_energy = 0.0
+batt_kwh_power = 0.0
+batt_kwh_inv_ratio = 0.0
+batt_sizing_driver = "N/A"
 pv_daily_gen_kwh = installed_pv_kwp * psh * pr
 
 with tab_batt:
-    st.subheader("Battery Bank Sizing (Night & Outage Critical Loads Only)")
+    st.subheader("Battery Bank Sizing (Night/Outage Critical Loads, C-Rate & Inverter Ratio)")
     if system_mode == "On-Grid (No Battery)":
         st.info("On-Grid mode selected: no battery bank is required.")
     else:
@@ -505,20 +535,38 @@ with tab_batt:
             for _, row in b_items.iterrows():
                 daily_h = float(row["Hours/Day"])
                 cap_h = float(row["Backup Max Hours"])
-                # اگر سقف دستی تعیین شده باشد همان اعمال می‌شود؛ وگرنه حداقلِ (ساعت کارکرد روزانه وسیله، ساعات شب/بی‌برقی)
                 effective_h = cap_h if cap_h > 0 else min(daily_h, storage_hours)
                 backup_required_kwh_raw += (float(row["Qty"]) * float(row["Power (W)"]) * effective_h) / 1000.0
 
         denom = dod * batt_eff * inv_eff
         batt_kwh_energy = backup_required_kwh_raw / denom if denom > 0 else 0.0
-        batt_kwh_power = (backup_peak_kw / inv_eff) / max_c_rate if (inv_eff * max_c_rate) > 0 else 0.0
-        req_batt_kwh = max(batt_kwh_energy, batt_kwh_power)
+
+        # Discharge power check: required DC battery discharge power vs. single-module continuous discharge capability
+        req_dc_discharge_kw = max(backup_peak_kw / inv_eff, proposed_inv_kw) if inv_eff > 0 else proposed_inv_kw
+        if per_module_discharge_kw > 0:
+            min_modules_for_power = math.ceil(req_dc_discharge_kw / per_module_discharge_kw)
+            batt_kwh_power = min_modules_for_power * pack_kwh
+        else:
+            batt_kwh_power = 0.0
+
+        # Inverter-ratio rule (1x emergency, 1.5x cautious, 2x heavy user)
+        batt_kwh_inv_ratio = proposed_inv_kw * inv_ratio_mult if inv_ratio_mult > 0 else 0.0
+
+        req_batt_kwh = max(batt_kwh_energy, batt_kwh_power, batt_kwh_inv_ratio)
+        if req_batt_kwh == 0.0:
+            batt_sizing_driver = "None"
+        elif req_batt_kwh == batt_kwh_inv_ratio and batt_kwh_inv_ratio > 0:
+            batt_sizing_driver = f"Inverter Ratio ({inv_ratio_profile})"
+        elif req_batt_kwh == batt_kwh_power and batt_kwh_power > 0:
+            batt_sizing_driver = f"Discharge Power / C-Rate ({per_module_discharge_kw:.1f} kW/mod)"
+        else:
+            batt_sizing_driver = "Night/Outage Energy Autonomy"
+
         req_batt_ah = (req_batt_kwh * 1000.0) / batt_voltage if batt_voltage > 0 else 0.0
         num_packs = math.ceil(req_batt_kwh / pack_kwh) if (req_batt_kwh > 0 and pack_kwh > 0) else 0
         installed_kwh = num_packs * pack_kwh
         usable_batt_kwh = installed_kwh * dod * batt_eff * inv_eff
-
-        # تفکیک سهم روز (مستقیم از خورشید) و سهم باتری
+        total_batt_discharge_kw = num_packs * per_module_discharge_kw
         non_critical_or_day_kwh = max(0.0, design_daily_kwh - backup_required_kwh_raw)
 
         b1, b2, b3, b4, b5 = st.columns(5)
@@ -527,15 +575,19 @@ with tab_batt:
             f"{backup_required_kwh_raw:.1f} kWh",
             f"Day/Non-Crit by PV: {non_critical_or_day_kwh:.1f} kWh",
         )
-        b2.metric("Required Battery (Gross)", f"{req_batt_kwh:.2f} kWh")
+        b2.metric("Required Battery (Gross)", f"{req_batt_kwh:.2f} kWh", f"Rule: {batt_sizing_driver}")
         b3.metric(f"Capacity @ {batt_voltage:g}V", f"{req_batt_ah:.0f} Ah")
         b4.metric(f"Modules ({pack_kwh:g} kWh)", f"{num_packs} pcs")
-        b5.metric("Installed Bank", f"{installed_kwh:.2f} kWh", f"Usable AC: {usable_batt_kwh:.2f} kWh")
+        b5.metric(
+            "Max Bank Discharge",
+            f"{total_batt_discharge_kw:.1f} kW",
+            f"Usable AC: {usable_batt_kwh:.2f} kWh",
+        )
 
-        if batt_kwh_power > batt_kwh_energy and req_batt_kwh > 0:
+        if total_batt_discharge_kw < proposed_inv_kw and num_packs > 0:
             st.warning(
-                f"Peak critical load ({backup_peak_kw:.2f} kW) at {max_c_rate:.1f}C requires {batt_kwh_power:.2f} kWh "
-                f"for discharge power, exceeding energy autonomy ({batt_kwh_energy:.2f} kWh)."
+                f"Battery bank max discharge ({total_batt_discharge_kw:.1f} kW across {num_packs} modules @ {per_module_discharge_kw:.1f} kW/mod) "
+                f"is below inverter rating ({proposed_inv_kw:g} kW): BMS may trip if inverter runs near full load on battery."
             )
 
 with tab_phase:
@@ -575,7 +627,7 @@ with kpi_container:
     k1.metric("Daily Energy", f"{design_daily_kwh:.1f} kWh/d", f"PV Gen: {pv_daily_gen_kwh:.0f} kWh/d")
     k2.metric("Installed PV", f"{installed_pv_kwp:.2f} kWp", f"{installed_panels} × {panel_watt:g}W")
     k3.metric("Proposed Inverter", f"{proposed_inv_kw:g} kW", f"Min: {rec_inv_kva:.1f} kVA")
-    k4.metric("Battery Bank", f"{installed_kwh:.1f} kWh" if system_mode != "On-Grid (No Battery)" else "None", f"{num_packs} modules" if system_mode != "On-Grid (No Battery)" else "On-Grid")
+    k4.metric("Battery Bank", f"{installed_kwh:.1f} kWh" if system_mode != "On-Grid (No Battery)" else "None", f"{num_packs} modules ({total_batt_discharge_kw:.1f} kW)" if system_mode != "On-Grid (No Battery)" else "On-Grid")
     k5.metric("Required Roof", f"{req_roof_m2:.1f} m²", f"Net: {net_area_m2:.1f} m²")
 
 with tab_proposal:
@@ -654,17 +706,49 @@ with tab_proposal:
     )
 
 with tab_report:
-    st.subheader("Engineering Summary & Technical Exports")
-    summary_metrics_df = pd.DataFrame([
-        {"Parameter": "Building Type", "Value": tpl_labels.get(selected_tpl, selected_tpl)},
-        {"Parameter": "System Architecture", "Value": system_mode},
-        {"Parameter": "Design Daily Energy (kWh/day)", "Value": round(design_daily_kwh, 2)},
-        {"Parameter": "Estimated Daily PV Gen (kWh/day)", "Value": round(pv_daily_gen_kwh, 2)},
-        {"Parameter": "Installed PV (kWp)", "Value": round(installed_pv_kwp, 2)},
-        {"Parameter": "Panels (Installed / Required)", "Value": f"{installed_panels} / {req_panels}"},
-        {"Parameter": "Proposed Commercial Inverter (kW)", "Value": round(proposed_inv_kw, 1)},
-        {"Parameter": "Installed Battery Bank (kWh)", "Value": round(installed_kwh, 2)},
-    ])
+    st.subheader("Engineering Audit Trail: Assumptions, Formulas & Step-by-Step Sizing")
+    non_crit_or_day_kwh = max(0.0, design_daily_kwh - backup_required_kwh_raw)
+    denom_batt = dod * batt_eff * inv_eff
+
+    audit_rows = [
+        {
+            "Section": "1. Site & General Assumptions",
+            "Parameter": "Building Profile & Architecture",
+            "Formula / Basis": "User Selection",
+            "Value": f"{tpl_labels.get(selected_tpl, selected_tpl)} | {system_mode}",
+            "Unit / Note": "Critical loads isolated for battery backup",
+        },
+        {
+            "Section": "2. Load & Daily Energy Balance",
+            "Parameter": "Total Daily Energy Demand",
+            "Formula / Basis": "Σ (Qty × Power_W × Hours/Day) / 1000",
+            "Value": f"{design_daily_kwh:.2f}",
+            "Unit / Note": f"PV Day/Non-Crit: {non_crit_or_day_kwh:.2f} kWh | Critical Backup: {backup_required_kwh_raw:.2f} kWh",
+        },
+        {
+            "Section": "3. PV Array & Losses (PR)",
+            "Parameter": "Performance Ratio & Installed PV",
+            "Formula / Basis": f"PR = {pr:.4f} | ({design_daily_kwh:.2f} / ({psh:.2f} × {pr:.4f})) × {safety_margin:.2f}",
+            "Value": f"{installed_pv_kwp:.2f} kWp ({installed_panels} panels)",
+            "Unit / Note": f"Req: {pv_kwp:.2f} kWp ({req_panels} panels) | Roof: {req_roof_m2:.1f} m²",
+        },
+        {
+            "Section": "4. Inverter Sizing",
+            "Parameter": "Proposed Commercial Inverter",
+            "Formula / Basis": f"max({effective_kw:.2f}/{pf:.2f}, {peak_surge_kw:.2f}/2)×{safety_margin:.2f} vs 3P_Unbal({max_req_3p_inv_kw:.2f}/{pf:.2f})",
+            "Value": f"{proposed_inv_kw:g} kW",
+            "Unit / Note": f"Min Calc: {rec_inv_kva:.2f} kVA | {int(num_mppts)} MPPTs",
+        },
+        {
+            "Section": "5. Battery Bank Sizing",
+            "Parameter": "Energy vs. Discharge Power vs. Inverter Ratio",
+            "Formula / Basis": f"E={batt_kwh_energy:.2f} kWh | P_disch={batt_kwh_power:.2f} kWh ({per_module_discharge_kw:.1f} kW/mod) | InvRatio={batt_kwh_inv_ratio:.2f} kWh",
+            "Value": f"{installed_kwh:.2f} kWh ({num_packs} × {pack_kwh:g} kWh)",
+            "Unit / Note": f"Governing: {batt_sizing_driver} | Max Bank Discharge: {total_batt_discharge_kw:.1f} kW",
+        },
+    ]
+
+    summary_metrics_df = pd.DataFrame(audit_rows)
     st.dataframe(summary_metrics_df, use_container_width=True, hide_index=True)
 
     excel_bytes = build_excel_report(
@@ -676,10 +760,12 @@ with tab_report:
         cable_df=cable_df,
         prot_df=prot_df,
     )
+
     st.download_button(
-        label="Download Engineering Report (.xlsx)",
+        label="Download Full Engineering Audit Report (.xlsx)",
         data=excel_bytes,
-        file_name="solar_engineering_report.xlsx",
+        file_name="solar_engineering_audit_report.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        type="primary",
         use_container_width=True,
     )
