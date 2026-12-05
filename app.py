@@ -348,6 +348,42 @@ with tab_loads:
 
     with col_loads:
         st.subheader("Appliances & Pin/Lock Loads")
+
+        with st.expander("➕ افزودن سریع بار جدید (Quick Add Load)", expanded=False):
+            with st.form("quick_add_load_form", clear_on_submit=True):
+                q1, q2, q3, q4 = st.columns([2.0, 1.0, 1.0, 1.0])
+                new_app_name = q1.text_input("نام تجهیز (Appliance)", placeholder="مثلاً: کولر گازی یا پمپ آب")
+                new_app_cat = q2.selectbox("دسته", ["Building", "Rooms", "Outdoor", "Pool", "Parking", "HVAC", "Other"])
+                new_app_phase = q3.selectbox("فاز", ["1P", "3P"])
+                new_app_qty = q4.number_input("تعداد", min_value=1, value=1, step=1)
+
+                q5, q6, q7, q8 = st.columns([1.0, 1.0, 1.0, 1.0])
+                new_app_w = q5.number_input("توان (W)", min_value=0.0, value=1000.0, step=50.0)
+                new_app_hrs = q6.number_input("ساعت/روز", min_value=0.0, max_value=24.0, value=4.0, step=0.5)
+                new_app_surge = q7.number_input("Surge", min_value=1.0, max_value=6.0, value=1.0, step=0.5)
+                new_app_crit = q8.checkbox("Critical (ATS)", value=True)
+
+                submitted_load = st.form_submit_button("افزودن بار به لیست", use_container_width=True)
+                if submitted_load and new_app_name.strip():
+                    new_row = {
+                        "Select": True,
+                        "Appliance": new_app_name.strip(),
+                        "Category": new_app_cat,
+                        "Load Phase": new_app_phase,
+                        "Qty": float(new_app_qty),
+                        "Power (W)": float(new_app_w),
+                        "Hours/Day": float(new_app_hrs),
+                        "Backup Max Hours": 0.0,
+                        "Surge": float(new_app_surge),
+                        "Critical": bool(new_app_crit),
+                        "Pin Meter": "Auto",
+                        "Pin Phase": "Auto",
+                    }
+                    base_df = st.session_state["loads_df"].copy()
+                    st.session_state["loads_df"] = pd.concat([base_df, pd.DataFrame([new_row])], ignore_index=True)
+                    st.session_state["loads_editor_ver"] += 1
+                    st.rerun()
+
         edited_loads = st.data_editor(
             st.session_state["loads_df"],
             key=f"loads_editor_{st.session_state['loads_editor_ver']}",
@@ -355,8 +391,8 @@ with tab_loads:
             use_container_width=True,
             column_config={
                 "Select": st.column_config.CheckboxColumn("Select"),
-                "Appliance": st.column_config.TextColumn("Appliance", disabled=True),
-                "Category": st.column_config.TextColumn("Category", disabled=True),
+                "Appliance": st.column_config.TextColumn("Appliance"),
+                "Category": st.column_config.TextColumn("Category"),
                 "Load Phase": st.column_config.SelectboxColumn("Phase", options=["1P", "3P"]),
                 "Qty": st.column_config.NumberColumn("Qty", min_value=1, step=1),
                 "Power (W)": st.column_config.NumberColumn("Power (W)", min_value=0, step=50),
@@ -368,24 +404,7 @@ with tab_loads:
                 "Pin Phase": st.column_config.SelectboxColumn("Pin Phase", options=phase_choices),
             },
         )
-
-loads_clean = edited_loads.dropna(subset=["Appliance"]).copy()
-loads_clean["Select"] = loads_clean["Select"].fillna(False).astype(bool)
-loads_clean["Load Phase"] = loads_clean["Load Phase"].fillna("1P").astype(str)
-loads_clean["Qty"] = loads_clean["Qty"].fillna(1).astype(float)
-loads_clean["Power (W)"] = loads_clean["Power (W)"].fillna(0).astype(float)
-loads_clean["Hours/Day"] = loads_clean["Hours/Day"].fillna(0).astype(float)
-if "Backup Max Hours" not in loads_clean.columns:
-    loads_clean["Backup Max Hours"] = 0.0
-loads_clean["Backup Max Hours"] = loads_clean["Backup Max Hours"].fillna(0.0).astype(float)
-loads_clean["Surge"] = loads_clean["Surge"].fillna(1.0).astype(float)
-loads_clean["Critical"] = loads_clean["Critical"].fillna(False).astype(bool)
-if "Pin Meter" not in loads_clean.columns:
-    loads_clean["Pin Meter"] = "Auto"
-if "Pin Phase" not in loads_clean.columns:
-    loads_clean["Pin Phase"] = "Auto"
-loads_clean["Pin Meter"] = loads_clean["Pin Meter"].fillna("Auto").astype(str)
-loads_clean["Pin Phase"] = loads_clean["Pin Phase"].fillna("Auto").astype(str)
+        st.session_state["loads_df"] = edited_loads.copy()
 
 active = loads_clean[loads_clean["Select"]].copy()
 excluded_df = loads_clean[~loads_clean["Select"]].copy()
