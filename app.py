@@ -175,12 +175,13 @@ with st.sidebar:
 
         if system_mode != "On-Grid (No Battery)":
             storage_hours = st.number_input(
-                "Target Storage Duration (Hours)",
+                "Night / Outage Backup Duration (Hours)",
                 min_value=1.0,
-                max_value=336.0,
-                value=6.0,
+                max_value=72.0,
+                value=12.0,
                 step=1.0,
                 key="storage_hours_input",
+                help="مدت زمان بدون تابش خورشید یا قطعی برق که باتری باید فقط بارهای ضروری (Critical) را تغذیه کند.",
             )
             autonomy_days = storage_hours / 24.0
 
@@ -491,23 +492,21 @@ usable_batt_kwh = 0.0
 pv_daily_gen_kwh = installed_pv_kwp * psh * pr
 
 with tab_batt:
-    st.subheader("Battery Bank Sizing (Critical / Backup Loads)")
+    st.subheader("Battery Bank Sizing (Night & Outage Critical Loads Only)")
     if system_mode == "On-Grid (No Battery)":
         st.info("On-Grid mode selected: no battery bank is required.")
     else:
-        if system_mode == "Hybrid (Backup Critical Loads)":
-            b_items = active[active["Critical"]].copy()
-        else:
-            # In Off-Grid mode, all selected loads (excluding chiller if Critical is unchecked) are considered
-            b_items = active[active["Critical"]].copy() if "Critical" in active.columns else active.copy()
+        b_items = active[active["Critical"]].copy() if "Critical" in active.columns else active.copy()
 
         if b_items.empty:
             st.warning("No active load has 'Critical' checked for battery backup.")
         else:
             backup_peak_kw = ((b_items["Qty"] * b_items["Power (W)"]).sum() / 1000.0) * diversity
             for _, row in b_items.iterrows():
+                daily_h = float(row["Hours/Day"])
                 cap_h = float(row["Backup Max Hours"])
-                effective_h = min(storage_hours, cap_h) if cap_h > 0 else storage_hours
+                # اگر سقف دستی تعیین شده باشد همان اعمال می‌شود؛ وگرنه حداقلِ (ساعت کارکرد روزانه وسیله، ساعات شب/بی‌برقی)
+                effective_h = cap_h if cap_h > 0 else min(daily_h, storage_hours)
                 backup_required_kwh_raw += (float(row["Qty"]) * float(row["Power (W)"]) * effective_h) / 1000.0
 
         denom = dod * batt_eff * inv_eff
@@ -519,12 +518,25 @@ with tab_batt:
         installed_kwh = num_packs * pack_kwh
         usable_batt_kwh = installed_kwh * dod * batt_eff * inv_eff
 
+        # تفکیک سهم روز (مستقیم از خورشید) و سهم باتری
+        non_critical_or_day_kwh = max(0.0, design_daily_kwh - backup_required_kwh_raw)
+
         b1, b2, b3, b4, b5 = st.columns(5)
-        b1.metric("Critical Backup Energy", f"{backup_required_kwh_raw:.1f} kWh")
-        b2.metric("Required Capacity", f"{req_batt_kwh:.2f} kWh")
+        b1.metric(
+            "Critical Night/Outage Energy",
+            f"{backup_required_kwh_raw:.1f} kWh",
+            f"Day/Non-Crit by PV: {non_critical_or_day_kwh:.1f} kWh",
+        )
+        b2.metric("Required Battery (Gross)", f"{req_batt_kwh:.2f} kWh")
         b3.metric(f"Capacity @ {batt_voltage:g}V", f"{req_batt_ah:.0f} Ah")
         b4.metric(f"Modules ({pack_kwh:g} kWh)", f"{num_packs} pcs")
         b5.metric("Installed Bank", f"{installed_kwh:.2f} kWh", f"Usable AC: {usable_batt_kwh:.2f} kWh")
+
+        if batt_kwh_power > batt_kwh_energy and req_batt_kwh > 0:
+            st.warning(
+                f"Peak critical load ({backup_peak_kw:.2f} kW) at {max_c_rate:.1f}C requires {batt_kwh_power:.2f} kWh "
+                f"for discharge power, exceeding energy autonomy ({batt_kwh_energy:.2f} kWh)."
+            )
 
 with tab_phase:
     st.subheader("Optimized Meter & 3-Phase Allocation")
