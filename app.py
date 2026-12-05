@@ -406,6 +406,28 @@ with tab_loads:
         )
         st.session_state["loads_df"] = edited_loads.copy()
 
+# -------------------- CLEAN & NORMALIZE LOADS --------------------
+loads_clean = edited_loads.dropna(subset=["Appliance"]).copy()
+loads_clean["Select"] = loads_clean["Select"].fillna(False).astype(bool)
+loads_clean["Load Phase"] = loads_clean["Load Phase"].fillna("1P").astype(str)
+loads_clean["Qty"] = loads_clean["Qty"].fillna(1).astype(float)
+loads_clean["Power (W)"] = loads_clean["Power (W)"].fillna(0).astype(float)
+loads_clean["Hours/Day"] = loads_clean["Hours/Day"].fillna(0).astype(float)
+
+if "Backup Max Hours" not in loads_clean.columns:
+    loads_clean["Backup Max Hours"] = 0.0
+loads_clean["Backup Max Hours"] = loads_clean["Backup Max Hours"].fillna(0.0).astype(float)
+
+loads_clean["Surge"] = loads_clean["Surge"].fillna(1.0).astype(float)
+loads_clean["Critical"] = loads_clean["Critical"].fillna(False).astype(bool)
+
+if "Pin Meter" not in loads_clean.columns:
+    loads_clean["Pin Meter"] = "Auto"
+if "Pin Phase" not in loads_clean.columns:
+    loads_clean["Pin Phase"] = "Auto"
+loads_clean["Pin Meter"] = loads_clean["Pin Meter"].fillna("Auto").astype(str)
+loads_clean["Pin Phase"] = loads_clean["Pin Phase"].fillna("Auto").astype(str)
+
 active = loads_clean[loads_clean["Select"]].copy()
 excluded_df = loads_clean[~loads_clean["Select"]].copy()
 
