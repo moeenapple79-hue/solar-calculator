@@ -29,11 +29,25 @@ FIXED_PROVIDER_EMAIL = "info@payesh.energy"
 FIXED_PROVIDER_PHONE = "+98 21 91 07 0148"
 
 INV_RATIO_PROFILES = {
-    "Emergency (1.0x Inverter)": 1.0,
-    "Standard / Cautious (1.5x Inverter)": 1.5,
-    "Heavy User (2.0x Inverter)": 2.0,
+    "1x Inverter (Emergency)": 1.0,
+    "2x Inverter (Standard)": 2.0,
+    "3x Inverter (Heavy User)": 3.0,
     "Energy & C-Rate Only (No Inv. Lock)": 0.0,
 }
+
+STANDARD_INVERTER_STEPS_KW = [3.0, 5.0, 6.0, 8.0, 10.0, 12.0, 15.0, 20.0, 25.0, 30.0, 40.0, 50.0]
+
+
+def _pick_inverter_kw_round_up(target_kw: float) -> float:
+    if target_kw <= 0:
+        return 0.0
+    std_kw = float(pick_standard_inverter_kw(target_kw))
+    if std_kw + 1e-9 >= target_kw:
+        return std_kw
+    for step_kw in STANDARD_INVERTER_STEPS_KW:
+        if step_kw + 1e-9 >= target_kw:
+            return float(step_kw)
+    return float(math.ceil(target_kw))
 
 
 def _is_excluded_chiller(name: str) -> bool:
@@ -175,8 +189,8 @@ pack_kwh = 5.12
 max_c_rate = 0.5
 per_module_discharge_kw = pack_kwh * max_c_rate
 batt_len_m = 3.0
-inv_ratio_profile = "Standard / Cautious (1.5x Inverter)"
-inv_ratio_mult = 1.5
+inv_ratio_profile = "2x Inverter (Standard)"
+inv_ratio_mult = 2.0
 
 with st.sidebar:
     with st.expander("1. System & Battery", expanded=True):
@@ -201,7 +215,7 @@ with st.sidebar:
                 "Battery-to-Inverter Sizing Rule",
                 list(INV_RATIO_PROFILES.keys()),
                 index=1,
-                help="Minimum battery capacity ratio relative to inverter rating (1.0x emergency, 1.5x standard/cautious, 2.0x heavy user).",
+                help="Total battery capacity relative to inverter rating: 1x Inverter, 2x Inverter, or 3x Inverter.",
             )
             inv_ratio_mult = INV_RATIO_PROFILES[inv_ratio_profile]
 
@@ -219,13 +233,7 @@ with st.sidebar:
                 index=v_idx,
                 key=f"batt_v_{batt_preset_name}",
             )
-            pack_kwh = st.number_input(
-                "Standard Battery Module (kWh)",
-                min_value=1.0,
-                value=float(b_pre.get("module_kwh", 5.12)),
-                step=0.5,
-                key=f"batt_kwh_{batt_preset_name}",
-            )
+            pack_kwh = float(b_pre.get("module_kwh", 5.12))
             max_c_rate = float(b_pre.get("max_c_rate", 0.5))
             if "max_discharge_kw" in b_pre and float(b_pre["max_discharge_kw"]) > 0:
                 per_module_discharge_kw = float(b_pre["max_discharge_kw"])
@@ -268,8 +276,8 @@ with st.sidebar:
             key=f"p_wid_{panel_preset_name}",
         )
 
-        t_amb_min = st.number_input("Min Ambient Temp (°C)", min_value=-40.0, max_value=25.0, value=-5.0, step=1.0)
-        t_amb_max = st.number_input("Max Ambient Temp (°C)", min_value=15.0, max_value=60.0, value=45.0, step=1.0)
+        t_amb_min = st.number_input("Min Ambient Temp (C)", min_value=-40.0, max_value=25.0, value=-5.0, step=1.0)
+        t_amb_max = st.number_input("Max Ambient Temp (C)", min_value=15.0, max_value=60.0, value=45.0, step=1.0)
 
     with st.expander("3. Inverter & MPPT Limits", expanded=False):
         inv_preset_name = st.selectbox("Inverter Preset", list(inv_map.keys()), index=0)
@@ -462,6 +470,8 @@ summary_df, phase_df, unassigned, max_req_3p_inv_kw = balance_loads(
 )
 
 inv_surge_factor = 2.0
+min_effective_share = 0.55
+min_pv_to_inv_ratio = 1.60
 
 motor_loads_df = active[active["Surge"] > 1.5].copy() if not active.empty else pd.DataFrame()
 max_motor_surge_kw = (
@@ -475,15 +485,19 @@ min_inv_kw_from_motor_surge = (
     else 0.0
 )
 
+practical_active_kw = max(effective_kw, running_kw * min_effective_share)
+pv_driven_min_inv_kw = (pv_kwp / min_pv_to_inv_ratio) if (pv_kwp > 0 and min_pv_to_inv_ratio > 0) else 0.0
+
 base_inv_kva = max(
-    effective_kw / pf if pf > 0 else effective_kw,
+    practical_active_kw / pf if pf > 0 else practical_active_kw,
     peak_surge_kw / inv_surge_factor,
     min_inv_kw_from_motor_surge / pf if pf > 0 else min_inv_kw_from_motor_surge,
+    pv_driven_min_inv_kw / pf if pf > 0 else pv_driven_min_inv_kw,
 ) * safety_margin
 
 rec_inv_kva = max(base_inv_kva, max_req_3p_inv_kw / pf if pf > 0 else max_req_3p_inv_kw)
 ref_inv_kw = selected_3p_inv_kw if selected_3p_inv_kw > 0 else (rec_inv_kva * pf)
-proposed_inv_kw = selected_3p_inv_kw if selected_3p_inv_kw > 0 else pick_standard_inverter_kw(ref_inv_kw)
+proposed_inv_kw = selected_3p_inv_kw if selected_3p_inv_kw > 0 else _pick_inverter_kw_round_up(ref_inv_kw)
 
 if selected_3p_inv_kw > 0:
     inv_sizing_driver = f"Fixed User/Preset Rating ({selected_3p_inv_kw:g} kW)"
@@ -491,10 +505,12 @@ elif (max_req_3p_inv_kw / pf if pf > 0 else max_req_3p_inv_kw) >= base_inv_kva a
     inv_sizing_driver = "3-Phase Load Imbalance Limit"
 elif min_inv_kw_from_motor_surge > 0 and (min_inv_kw_from_motor_surge / pf) >= ((peak_surge_kw / inv_surge_factor) * safety_margin):
     inv_sizing_driver = f"Heavy Motor Starting Surge ({max_motor_surge_kw:.1f} kW peak)"
-elif (peak_surge_kw / inv_surge_factor) > (effective_kw / pf if pf > 0 else effective_kw):
+elif (peak_surge_kw / inv_surge_factor) > (practical_active_kw / pf if pf > 0 else practical_active_kw):
     inv_sizing_driver = "System Surge Peak (2x Overload)"
+elif pv_driven_min_inv_kw > practical_active_kw:
+    inv_sizing_driver = f"PV Array Headroom (PV / {min_pv_to_inv_ratio:.2f})"
 else:
-    inv_sizing_driver = "Diversified Continuous Peak"
+    inv_sizing_driver = "Simultaneous / Diversified Load"
 
 v_bounds = calc_string_voltage_bounds(
     panel_voc,
@@ -591,11 +607,9 @@ with tab_pv:
 
 backup_peak_kw = 0.0
 backup_required_kwh_raw = 0.0
-num_packs = 0
-installed_kwh = 0.0
 req_batt_kwh = 0.0
+req_batt_ah = 0.0
 usable_batt_kwh = 0.0
-total_batt_discharge_kw = 0.0
 batt_kwh_energy = 0.0
 batt_kwh_power = 0.0
 batt_kwh_inv_ratio = 0.0
@@ -603,7 +617,7 @@ batt_sizing_driver = "N/A"
 pv_daily_gen_kwh = installed_pv_kwp * psh * pr
 
 with tab_batt:
-    st.subheader("Battery Bank Sizing (Night/Outage Critical Loads, C-Rate & Inverter Ratio)")
+    st.subheader("Total Battery Capacity Sizing")
     if system_mode == "On-Grid (No Battery)":
         st.info("On-Grid mode selected: no battery bank is required.")
     else:
@@ -623,12 +637,9 @@ with tab_batt:
         batt_kwh_energy = backup_required_kwh_raw / denom if denom > 0 else 0.0
 
         req_dc_discharge_kw = max(backup_peak_kw / inv_eff, proposed_inv_kw) if inv_eff > 0 else proposed_inv_kw
-        if per_module_discharge_kw > 0:
-            min_modules_for_power = math.ceil(req_dc_discharge_kw / per_module_discharge_kw)
-            batt_kwh_power = min_modules_for_power * pack_kwh
-        else:
-            batt_kwh_power = 0.0
+        batt_kwh_power = (req_dc_discharge_kw / max_c_rate) if max_c_rate > 0 else 0.0
 
+        # Battery-to-Inverter Sizing Rule: 1x Inverter, 2x Inverter, or 3x Inverter
         batt_kwh_inv_ratio = (proposed_inv_kw * inv_ratio_mult) if (proposed_inv_kw > 0 and inv_ratio_mult > 0) else 0.0
 
         req_batt_kwh = max(batt_kwh_energy, batt_kwh_power, batt_kwh_inv_ratio)
@@ -638,43 +649,33 @@ with tab_batt:
         elif math.isclose(req_batt_kwh, batt_kwh_inv_ratio, rel_tol=1e-6) and batt_kwh_inv_ratio > 0:
             batt_sizing_driver = f"Inverter Ratio ({inv_ratio_profile})"
         elif math.isclose(req_batt_kwh, batt_kwh_power, rel_tol=1e-6) and batt_kwh_power > 0:
-            batt_sizing_driver = f"Discharge Power / C-Rate ({per_module_discharge_kw:.1f} kW/mod)"
+            batt_sizing_driver = f"Discharge / C-Rate ({max_c_rate:g}C)"
         else:
-            batt_sizing_driver = "Night/Outage Energy Autonomy"
+            batt_sizing_driver = "Night/Outage Energy"
 
         req_batt_ah = (req_batt_kwh * 1000.0) / batt_voltage if batt_voltage > 0 else 0.0
-        num_packs = math.ceil(req_batt_kwh / pack_kwh) if (req_batt_kwh > 0 and pack_kwh > 0) else 0
-        installed_kwh = num_packs * pack_kwh
-        usable_batt_kwh = installed_kwh * dod * batt_eff * inv_eff
-        total_batt_discharge_kw = num_packs * per_module_discharge_kw
+        usable_batt_kwh = req_batt_kwh * dod * batt_eff * inv_eff
         non_critical_or_day_kwh = max(0.0, design_daily_kwh - backup_required_kwh_raw)
 
-        b1, b2, b3, b4, b5 = st.columns(5)
+        b1, b2, b3, b4 = st.columns(4)
         b1.metric(
             "Critical Night/Outage Energy",
-            f"{backup_required_kwh_raw:.1f} kWh",
-            f"Day/Non-Crit by PV: {non_critical_or_day_kwh:.1f} kWh",
+            f"{backup_required_kwh_raw:.2f} kWh",
+            f"Day/Non-Crit by PV: {non_critical_or_day_kwh:.2f} kWh",
         )
-        b2.metric("Required Battery (Gross)", f"{req_batt_kwh:.2f} kWh", f"Rule: {batt_sizing_driver}")
+        b2.metric("Total Battery Capacity", f"{req_batt_kwh:.2f} kWh", f"Rule: {batt_sizing_driver}")
         b3.metric(f"Capacity @ {batt_voltage:g}V", f"{req_batt_ah:.0f} Ah")
-        b4.metric(f"Modules ({pack_kwh:g} kWh)", f"{num_packs} pcs")
-        b5.metric(
-            "Max Bank Discharge",
-            f"{total_batt_discharge_kw:.1f} kW",
-            f"Usable AC: {usable_batt_kwh:.2f} kWh",
-        )
+        b4.metric("Usable AC Energy", f"{usable_batt_kwh:.2f} kWh")
+
         st.caption(
-            f"Sizing Breakdown -> Energy: **{batt_kwh_energy:.2f} kWh** | "
-            f"Discharge/C-Rate: **{batt_kwh_power:.2f} kWh** | "
-            f"Inverter Ratio ({inv_ratio_mult:g}x of {proposed_inv_kw:g} kW): **{batt_kwh_inv_ratio:.2f} kWh** | "
-            f"Raw Required: **{req_batt_kwh:.2f} kWh**"
+            f"Energy: **{batt_kwh_energy:.2f} kWh** | "
+            f"C-Rate ({max_c_rate:g}C): **{batt_kwh_power:.2f} kWh** | "
+            f"Inverter Ratio ({inv_ratio_mult:g}x of {proposed_inv_kw:g} kW): **{batt_kwh_inv_ratio:.2f} kWh**"
         )
 
-        if total_batt_discharge_kw < proposed_inv_kw and num_packs > 0:
-            st.warning(
-                f"Battery bank max discharge ({total_batt_discharge_kw:.1f} kW across {num_packs} modules @ {per_module_discharge_kw:.1f} kW/mod) "
-                f"is below inverter rating ({proposed_inv_kw:g} kW): BMS may trip if inverter runs near full load on battery."
-            )
+num_packs = math.ceil(req_batt_kwh / pack_kwh) if (req_batt_kwh > 0 and pack_kwh > 0) else 0
+installed_kwh = req_batt_kwh
+total_batt_discharge_kw = req_batt_kwh * max_c_rate if max_c_rate > 0 else 0.0
 
 with tab_phase:
     st.subheader("Optimized Meter & 3-Phase Allocation")
@@ -713,7 +714,11 @@ with kpi_container:
     k1.metric("Daily Energy", f"{design_daily_kwh:.1f} kWh/d", f"PV Gen: {pv_daily_gen_kwh:.0f} kWh/d")
     k2.metric("Installed PV", f"{installed_pv_kwp:.2f} kWp", f"{installed_panels} x {panel_watt:g}W")
     k3.metric("Proposed Inverter", f"{proposed_inv_kw:g} kW", f"Min: {rec_inv_kva:.1f} kVA")
-    k4.metric("Battery Bank", f"{installed_kwh:.1f} kWh" if system_mode != "On-Grid (No Battery)" else "None", f"{num_packs} modules ({total_batt_discharge_kw:.1f} kW)" if system_mode != "On-Grid (No Battery)" else "On-Grid")
+    k4.metric(
+        "Battery Capacity",
+        f"{req_batt_kwh:.2f} kWh" if system_mode != "On-Grid (No Battery)" else "None",
+        f"{req_batt_ah:.0f} Ah @ {batt_voltage:g}V" if system_mode != "On-Grid (No Battery)" else "On-Grid",
+    )
     k5.metric("Required Roof", f"{req_roof_m2:.1f} m2", f"Net: {net_area_m2:.1f} m2")
 
 with tab_proposal:
@@ -832,20 +837,20 @@ with tab_report:
         {
             "Section": "4. Inverter Sizing",
             "Parameter": "Proposed Commercial Inverter",
-            "Formula / Basis": f"max({effective_kw:.2f}/{pf:.2f}, {peak_surge_kw:.2f}/2, MotorSurge={max_motor_surge_kw:.2f}kW/2)*{safety_margin:.2f} vs 3P_Unbal",
+            "Formula / Basis": f"max({practical_active_kw:.2f}/{pf:.2f}, {peak_surge_kw:.2f}/2, MotorSurge={max_motor_surge_kw:.2f}kW/2, PV/{min_pv_to_inv_ratio:.2f})*{safety_margin:.2f} vs 3P_Unbal -> Round Up",
             "Value": f"{proposed_inv_kw:g} kW",
             "Unit / Note": f"Min Calc: {rec_inv_kva:.2f} kVA | Governing: {inv_sizing_driver}",
         },
         {
-            "Section": "5. Battery Bank Sizing",
-            "Parameter": "Energy vs. Discharge Power vs. Inverter Ratio",
+            "Section": "5. Battery Sizing",
+            "Parameter": "Total Battery Capacity (kWh & Ah)",
             "Formula / Basis": (
                 f"E={batt_kwh_energy:.2f} kWh (eta_rt={denom_batt*100:.1f}%) | "
-                f"P_disch={batt_kwh_power:.2f} kWh ({per_module_discharge_kw:.1f} kW/mod) | "
+                f"C-Rate({max_c_rate:g}C)={batt_kwh_power:.2f} kWh | "
                 f"InvRatio={batt_kwh_inv_ratio:.2f} kWh"
             ),
-            "Value": f"{installed_kwh:.2f} kWh ({num_packs} x {pack_kwh:g} kWh)",
-            "Unit / Note": f"Governing: {batt_sizing_driver} | Max Bank Discharge: {total_batt_discharge_kw:.1f} kW",
+            "Value": f"{req_batt_kwh:.2f} kWh ({req_batt_ah:.0f} Ah @ {batt_voltage:g}V)",
+            "Unit / Note": f"Governing: {batt_sizing_driver} | Usable AC: {usable_batt_kwh:.2f} kWh",
         },
     ]
 
