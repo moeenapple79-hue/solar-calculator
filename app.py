@@ -9,7 +9,6 @@ from engine import (
     calc_cables_and_protection,
     calc_string_voltage_bounds,
     evaluate_mppt_table,
-    get_default_meters,
     get_default_meters_for_template,
     load_catalog_data,
     pick_standard_inverter_kw,
@@ -18,6 +17,17 @@ from engine import (
 from proposal_docx import build_persian_proposal_docx
 
 st.set_page_config(page_title="Solar PV, Battery, Load Balancer & Proposal Generator", layout="wide")
+
+# Fixed initial template & non-editable branding constants
+DEFAULT_TEMPLATE_KEY = "standard_house"
+FIXED_FONT_NAME = "Tahoma"
+FIXED_PROPOSAL_TITLE = "پروپوزال فنی"
+FIXED_PROPOSAL_SUBTITLE_EN = "TECHNICAL PROPOSAL"
+FIXED_PROVIDER_COMPANY = "شرکت پایش انرژی مبنا"
+FIXED_PROVIDER_BRAND = "برند راهکارهای ذخیره‌سازی انرژی: RAIMAX"
+FIXED_PROVIDER_WEBSITE = "www.payesh.energy"
+FIXED_PROVIDER_EMAIL = "info@payesh.energy"
+FIXED_PROVIDER_PHONE = "+98 21 91 07 0148"
 
 CATALOG_PATH = Path(__file__).parent / "data" / "catalog.json"
 catalog = load_catalog_data(CATALOG_PATH)
@@ -32,10 +42,22 @@ panel_map = {p["name"]: p for p in panel_presets}
 inv_map = {i["name"]: i for i in inverter_presets}
 batt_map = {b["name"]: b for b in battery_presets}
 
+initial_tpl_key = (
+    DEFAULT_TEMPLATE_KEY
+    if DEFAULT_TEMPLATE_KEY in building_templates
+    else (list(building_templates.keys())[0] if building_templates else DEFAULT_TEMPLATE_KEY)
+)
+initial_tpl_apps = building_templates.get(initial_tpl_key, {}).get("appliances", [])
+
 if "loads_df" not in st.session_state:
-    st.session_state["loads_df"] = default_appliances_df.copy()
+    if initial_tpl_apps:
+        st.session_state["loads_df"] = pd.DataFrame(initial_tpl_apps).copy()
+    else:
+        st.session_state["loads_df"] = default_appliances_df.copy()
+
 if "meters_df" not in st.session_state:
-    st.session_state["meters_df"] = get_default_meters().copy()
+    st.session_state["meters_df"] = get_default_meters_for_template(initial_tpl_key).copy()
+
 if "loads_editor_ver" not in st.session_state:
     st.session_state["loads_editor_ver"] = 0
 if "meters_editor_ver" not in st.session_state:
@@ -43,20 +65,37 @@ if "meters_editor_ver" not in st.session_state:
 
 st.title("Solar PV, Inverter, Battery & Proposal Generator")
 
-# Default fallbacks when On-Grid hides battery controls
+# Fixed engineering & site constants (locked from UI edits)
+night_load_share_pct = 45.0
+grid_assist_kw = 3.0
+grid_assist_hours = 2.0
+check_all_active_peak = True
+cell_temp_rise = 28.0
+mount_type = "Flat Roof (Tilted Rows)"
+area_factor = 1.85
+avail_roof_m2 = 0.0
+soiling = 0.93
+temp_factor = 0.88
+cloud_factor = 0.95
+wiring_factor = 0.97
+dc_max_vd_pct = 1.5
+batt_max_vd_pct = 1.0
+ac_max_vd_pct = 2.0
+ac_conductor = "Copper"
+ac_phase_override = "Auto (from Meters)"
+has_lps = False
+use_bill = False
+monthly_bill_kwh = 0.0
+
+# User-editable sizing defaults
 storage_hours = 6.0
 autonomy_days = storage_hours / 24.0
-night_load_share_pct = 45.0
-grid_assist_kw = 0.0
-grid_assist_hours = 0.0
-check_all_active_peak = False
 dod = 0.85
 batt_eff = 0.95
 batt_voltage = 51.2
 pack_kwh = 5.12
 max_c_rate = 0.5
 batt_len_m = 3.0
-batt_max_vd_pct = 1.0
 
 with st.sidebar:
     with st.expander("1. System & Battery", expanded=True):
@@ -79,157 +118,92 @@ with st.sidebar:
             batt_preset_name = st.selectbox("Battery Preset", list(batt_map.keys()), index=0)
             b_pre = batt_map[batt_preset_name]
 
-            dod = st.slider(
-                "Depth of Discharge (DoD)", 0.40, 0.95, float(b_pre.get("dod", 0.85)), 0.05,
-                key=f"batt_dod_{batt_preset_name}",
-            )
-            batt_eff = st.slider(
-                "Battery Efficiency", 0.75, 0.98, float(b_pre.get("eff", 0.95)), 0.01,
-                key=f"batt_eff_{batt_preset_name}",
-            )
+            dod = float(b_pre.get("dod", 0.85))
+            batt_eff = float(b_pre.get("eff", 0.95))
             volt_opts = [24.0, 48.0, 51.2, 200.0, 400.0]
             pre_v = float(b_pre.get("voltage", 51.2))
             v_idx = volt_opts.index(pre_v) if pre_v in volt_opts else 2
             batt_voltage = st.selectbox(
-                "Nominal Battery Voltage (V)", volt_opts, index=v_idx,
+                "Nominal Battery Voltage (V)",
+                volt_opts,
+                index=v_idx,
                 key=f"batt_v_{batt_preset_name}",
             )
             pack_kwh = st.number_input(
-                "Standard Battery Module (kWh)", min_value=1.0, value=float(b_pre.get("module_kwh", 5.12)), step=0.5,
+                "Standard Battery Module (kWh)",
+                min_value=1.0,
+                value=float(b_pre.get("module_kwh", 5.12)),
+                step=0.5,
                 key=f"batt_kwh_{batt_preset_name}",
             )
-            max_c_rate = st.slider(
-                "Max Discharge C-Rate", 0.2, 1.5, float(b_pre.get("max_c_rate", 0.5)), 0.1,
-                key=f"batt_c_{batt_preset_name}",
-            )
-
-            st.markdown("---")
-            check_all_active_peak = st.checkbox("Day/Night & Grid-Assist Check", value=True)
-            if check_all_active_peak:
-                night_load_share_pct = st.slider("Nighttime Load Share (%)", 10.0, 100.0, 45.0, 5.0)
-                grid_assist_kw = st.number_input("Max Grid Assist Power (kW)", 0.0, 100.0, 3.0, 0.5)
-                grid_assist_hours = st.number_input("Grid Assist Duration (Hours/Day)", 0.0, 24.0, 2.0, 0.5)
+            max_c_rate = float(b_pre.get("max_c_rate", 0.5))
+            batt_len_m = st.number_input("Battery Cable Length — One-Way (m)", min_value=0.5, value=3.0, step=0.5)
 
     with st.expander("2. PV Panel, Site Temp & Roof", expanded=False):
         panel_preset_name = st.selectbox("PV Panel Preset", list(panel_map.keys()), index=0)
         p_pre = panel_map[panel_preset_name]
 
         panel_watt = st.number_input(
-            "Panel Power (Wp)", min_value=100.0, value=float(p_pre.get("watt", 580.0)), step=10.0,
+            "Panel Power (Wp)",
+            min_value=100.0,
+            value=float(p_pre.get("watt", 580.0)),
+            step=10.0,
             key=f"p_watt_{panel_preset_name}",
         )
-        panel_voc = st.number_input(
-            "Panel Voc @ STC (V)", min_value=15.0, value=float(p_pre.get("voc", 51.4)), step=0.5,
-            key=f"p_voc_{panel_preset_name}",
-        )
-        panel_vmp = st.number_input(
-            "Panel Vmp @ STC (V)", min_value=12.0, value=float(p_pre.get("vmp", 43.2)), step=0.5,
-            key=f"p_vmp_{panel_preset_name}",
-        )
-        panel_imp = st.number_input(
-            "Panel Imp @ STC (A)", min_value=1.0, value=float(p_pre.get("imp", 13.43)), step=0.2,
-            key=f"p_imp_{panel_preset_name}",
-        )
-        panel_isc = st.number_input(
-            "Panel Isc @ STC (A)", min_value=1.0, value=float(p_pre.get("isc", 14.30)), step=0.2,
-            key=f"p_isc_{panel_preset_name}",
-        )
-        beta_voc = st.number_input(
-            "Temp Coeff Voc (%/°C)", max_value=-0.05, value=float(p_pre.get("beta_voc", -0.26)), step=0.01,
-            key=f"p_bvoc_{panel_preset_name}",
-        )
-        beta_vmp = st.number_input(
-            "Temp Coeff Vmp (%/°C)", max_value=-0.05, value=float(p_pre.get("beta_vmp", -0.32)), step=0.01,
-            key=f"p_bvmp_{panel_preset_name}",
-        )
+        panel_voc = float(p_pre.get("voc", 51.4))
+        panel_vmp = float(p_pre.get("vmp", 43.2))
+        panel_imp = float(p_pre.get("imp", 13.43))
+        panel_isc = float(p_pre.get("isc", 14.30))
+        beta_voc = float(p_pre.get("beta_voc", -0.26))
+        beta_vmp = float(p_pre.get("beta_vmp", -0.32))
         panel_length_m = st.number_input(
-            "Panel Length (m)", min_value=0.5, value=float(p_pre.get("length_m", 2.278)), step=0.01, format="%.3f",
+            "Panel Length (m)",
+            min_value=0.5,
+            value=float(p_pre.get("length_m", 2.278)),
+            step=0.01,
+            format="%.3f",
             key=f"p_len_{panel_preset_name}",
         )
         panel_width_m = st.number_input(
-            "Panel Width (m)", min_value=0.5, value=float(p_pre.get("width_m", 1.134)), step=0.01, format="%.3f",
+            "Panel Width (m)",
+            min_value=0.5,
+            value=float(p_pre.get("width_m", 1.134)),
+            step=0.01,
+            format="%.3f",
             key=f"p_wid_{panel_preset_name}",
         )
 
-        
         t_amb_min = st.number_input("Min Ambient Temp (°C)", min_value=-40.0, max_value=25.0, value=-5.0, step=1.0)
         t_amb_max = st.number_input("Max Ambient Temp (°C)", min_value=15.0, max_value=60.0, value=45.0, step=1.0)
-        cell_temp_rise = st.slider("Cell Temp Rise over Ambient (°C)", 15.0, 35.0, 28.0, 1.0)
-        mount_type = st.selectbox("Mounting Type", ["Flat Roof (Tilted Rows)", "Pitched Roof (Flush Mount)"])
-        default_area_factor = 1.85 if mount_type == "Flat Roof (Tilted Rows)" else 1.20
-        area_factor = st.slider(
-            "Roof Spacing Factor (1 / GCR)", 1.05, 2.50, default_area_factor, 0.05,
-            key=f"area_factor_{mount_type}",
-        )
-        avail_roof_m2 = st.number_input("Available Roof Area (m², 0 = No Limit)", min_value=0.0, value=0.0, step=5.0)
 
     with st.expander("3. Inverter & MPPT Limits", expanded=False):
         inv_preset_name = st.selectbox("Inverter Preset", list(inv_map.keys()), index=0)
         i_pre = inv_map[inv_preset_name]
 
-        max_phase_share_pct = st.slider(
-            "Max 3P Single-Phase Output (%)", 33.3, 50.0, float(i_pre.get("phase_share_pct", 50.0)), 0.1,
-            key=f"inv_pshare_{inv_preset_name}",
-        )
+        max_phase_share_pct = float(i_pre.get("phase_share_pct", 50.0))
         selected_3p_inv_kw = st.number_input(
-            "Fixed 3P Inverter Rating (kW, 0 = Auto)", min_value=0.0, value=float(i_pre.get("rated_kw", 0.0)), step=1.0,
+            "Fixed 3P Inverter Rating (kW, 0 = Auto)",
+            min_value=0.0,
+            value=float(i_pre.get("rated_kw", 0.0)),
+            step=1.0,
             key=f"inv_kw_{inv_preset_name}",
         )
-        inv_vdc_max = st.number_input(
-            "Inverter Max DC Voltage (V)", min_value=150.0, value=float(i_pre.get("vdc_max", 1000.0)), step=50.0,
-            key=f"inv_vdc_{inv_preset_name}",
-        )
-        mppt_vmin = st.number_input(
-            "MPPT Min Voltage (V)", min_value=60.0, value=float(i_pre.get("mppt_vmin", 200.0)), step=10.0,
-            key=f"inv_vmin_{inv_preset_name}",
-        )
-        mppt_vmax = st.number_input(
-            "MPPT Max Voltage (V)", min_value=120.0, value=float(i_pre.get("mppt_vmax", 850.0)), step=10.0,
-            key=f"inv_vmax_{inv_preset_name}",
-        )
-        num_mppts = st.number_input(
-            "Number of MPPT Inputs", min_value=1, max_value=12, value=int(i_pre.get("num_mppts", 2)), step=1,
-            key=f"inv_nmppt_{inv_preset_name}",
-        )
-        max_str_per_mppt = st.number_input(
-            "Max Strings per MPPT", min_value=1, max_value=4, value=int(i_pre.get("max_str_per_mppt", 2)), step=1,
-            key=f"inv_str_{inv_preset_name}",
-        )
-        mppt_imp_max = st.number_input(
-            "MPPT Max Operating Current Imp (A)", min_value=5.0, value=float(i_pre.get("imp_max", 26.0)), step=1.0,
-            key=f"inv_imp_{inv_preset_name}",
-        )
-        mppt_isc_max = st.number_input(
-            "MPPT Max Short-Circuit Current Isc (A)", min_value=5.0, value=float(i_pre.get("isc_max", 34.0)), step=1.0,
-            key=f"inv_isc_{inv_preset_name}",
-        )
+        inv_vdc_max = float(i_pre.get("vdc_max", 1000.0))
+        mppt_vmin = float(i_pre.get("mppt_vmin", 200.0))
+        mppt_vmax = float(i_pre.get("mppt_vmax", 850.0))
+        num_mppts = int(i_pre.get("num_mppts", 2))
+        max_str_per_mppt = int(i_pre.get("max_str_per_mppt", 2))
+        mppt_imp_max = float(i_pre.get("imp_max", 26.0))
+        mppt_isc_max = float(i_pre.get("isc_max", 34.0))
 
-    with st.expander("4. Cabling & Protection (BoS)", expanded=False):
+    with st.expander("4. Cabling & Key Factors", expanded=False):
         dc_len_m = st.number_input("DC String Length — One-Way (m)", min_value=1.0, value=20.0, step=1.0)
-        dc_max_vd_pct = st.slider("Max DC String Voltage Drop (%)", 0.5, 3.0, 1.5, 0.1)
-        if system_mode != "On-Grid (No Battery)":
-            batt_len_m = st.number_input("Battery Cable Length — One-Way (m)", min_value=0.5, value=3.0, step=0.5)
-            batt_max_vd_pct = st.slider("Max Battery Voltage Drop (%)", 0.5, 3.0, 1.0, 0.1)
         ac_len_m = st.number_input("AC Output Length — One-Way (m)", min_value=1.0, value=15.0, step=1.0)
-        ac_max_vd_pct = st.slider("Max AC Voltage Drop (%)", 0.5, 5.0, 2.0, 0.1)
-        ac_conductor = st.selectbox("AC Cable Conductor", ["Copper", "Aluminum"])
-        ac_phase_override = st.selectbox("Inverter AC Output Phase", ["Auto (from Meters)", "3P (400V)", "1P (230V)"])
-        has_lps = st.checkbox("Building Has External Lightning Rod (LPS)", value=False)
-
-    with st.expander("5. Site Factors, Bill & Margin", expanded=False):
-        psh = st.slider("Peak Sun Hours (PSH)", 2.5, 7.5, 5.0, 0.1)
-        diversity = st.slider("Diversity Factor", 0.30, 1.00, 0.75, 0.05)
-        pf = st.slider("Average Power Factor (cos phi)", 0.75, 1.00, 0.90, 0.01)
-        inv_eff = st.slider("Inverter Efficiency", 0.80, 0.99, 0.94, 0.01)
-        soiling = st.slider("Soiling / Dust Factor", 0.75, 1.00, 0.93, 0.01)
-        temp_factor = st.slider("Temperature Derating", 0.75, 1.00, 0.88, 0.01)
-        cloud_factor = st.slider("Cloud / Shading Factor", 0.60, 1.00, 0.95, 0.01)
-        wiring_factor = st.slider("DC/AC Wiring Factor", 0.90, 1.00, 0.97, 0.01)
-        safety_margin = st.slider("Design Safety Margin", 1.00, 1.40, 1.15, 0.05)
-        use_bill = st.checkbox("Cross-check with Monthly Bill", value=False)
-        monthly_bill_kwh = (
-            st.number_input("Monthly Bill (kWh)", min_value=0.0, value=900.0, step=50.0) if use_bill else 0.0
-        )
+        psh = st.number_input("Peak Sun Hours (PSH)", min_value=2.0, max_value=8.0, value=5.0, step=0.1)
+        diversity = st.number_input("Diversity Factor", min_value=0.30, max_value=1.00, value=0.75, step=0.05)
+        pf = st.number_input("Power Factor (cos phi)", min_value=0.75, max_value=1.00, value=0.90, step=0.01)
+        inv_eff = st.number_input("Inverter Efficiency", min_value=0.80, max_value=0.99, value=0.94, step=0.01)
+        safety_margin = st.number_input("Design Safety Margin", min_value=1.00, max_value=1.50, value=1.15, step=0.05)
 
 kpi_container = st.container()
 
@@ -243,38 +217,11 @@ tab_loads, tab_pv, tab_batt, tab_phase, tab_bos, tab_proposal, tab_report = st.t
     "7. Technical Reports",
 ])
 
-tpl_keys = list(building_templates.keys()) if building_templates else ["villa", "standard_house"]
-tpl_labels = {
-    k: building_templates[k].get("label", k) if k in building_templates else k
-    for k in tpl_keys
-}
-
-
-def _on_template_change():
-    tpl_key = st.session_state.get("selected_tpl_key")
-    tpl_apps = building_templates.get(tpl_key, {}).get("appliances", [])
-    if tpl_apps:
-        st.session_state["loads_df"] = pd.DataFrame(tpl_apps).copy()
-        st.session_state["loads_editor_ver"] += 1
-
+tpl_label_fixed = building_templates.get(initial_tpl_key, {}).get("label", initial_tpl_key)
 
 # -------------------- TAB 1: LOADS & METERS --------------------
 with tab_loads:
-    t_col1, t_col2 = st.columns([3.0, 1.0])
-    with t_col1:
-        selected_tpl = st.selectbox(
-            "Building Preset Template",
-            options=tpl_keys,
-            key="selected_tpl_key",
-            format_func=lambda k: tpl_labels.get(k, k),
-            on_change=_on_template_change,
-        )
-    with t_col2:
-        st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
-        if st.button("Load Default Meters for Template", use_container_width=True):
-            st.session_state["meters_df"] = get_default_meters_for_template(selected_tpl).copy()
-            st.session_state["meters_editor_ver"] += 1
-            st.rerun()
+    st.caption(f"Base Template: **{tpl_label_fixed}**")
 
     with st.expander("Smart Building Load Estimator (Optional)", expanded=False):
         b_col1, b_col2, b_col3 = st.columns(3)
@@ -370,7 +317,6 @@ with tab_loads:
 
     meter_choices = ["Auto"] + meters_clean["Meter"].tolist()
     phase_choices = ["Auto", "R", "S", "T", "L"]
-    category_choices = ["Residential", "Villa", "Industrial", "Building", "Rooms", "Outdoor", "Pool", "Parking", "HVAC"]
 
     with col_loads:
         st.subheader("Appliances & Pin/Lock Loads")
@@ -381,7 +327,8 @@ with tab_loads:
             use_container_width=True,
             column_config={
                 "Select": st.column_config.CheckboxColumn("Select"),
-                "Category": st.column_config.SelectboxColumn("Category", options=category_choices),
+                "Appliance": st.column_config.TextColumn("Appliance", disabled=True),
+                "Category": st.column_config.TextColumn("Category", disabled=True),
                 "Load Phase": st.column_config.SelectboxColumn("Phase", options=["1P", "3P"]),
                 "Qty": st.column_config.NumberColumn("Qty", min_value=1, step=1),
                 "Power (W)": st.column_config.NumberColumn("Power (W)", min_value=0, step=50),
@@ -627,60 +574,14 @@ with tab_batt:
                 f"which exceeds the energy autonomy requirement ({batt_kwh_energy:.2f} kWh)."
             )
 
-        if check_all_active_peak:
+        if check_all_active_peak and running_kw > 0:
             st.divider()
-            st.subheader("Day / Night Balance & Storage Stress-Test")
-            if running_kw <= 0:
-                st.info("No active loads selected to run the storage duration check.")
-            else:
-                c1, c2, c3, c4 = st.columns(4)
-                c1.metric(
-                    "Night Storage Needed",
-                    f"{required_kwh_for_hours:.2f} kWh",
-                    f"{storage_hours:g}h @ {night_avg_kw:.2f} kW",
-                )
-                c2.metric(
-                    "Usable AC Battery Energy",
-                    f"{usable_batt_kwh:.2f} kWh",
-                    f"~{actual_hours_covered:.1f}h night cover",
-                )
-                c3.metric(
-                    "PV Daily Gen vs Target",
-                    f"{pv_daily_gen_kwh:.2f} kWh/day",
-                    f"Target: {pv_target_kwh:.2f} kWh (Grid: {grid_assist_kwh:.1f} kWh)",
-                )
-                c4.metric(
-                    "Proposed Inv. Continuous / 2x Surge",
-                    f"{proposed_inv_kw:g} kW",
-                    f"2x: {proposed_inv_kw * 2:.1f} kW | Surge: {peak_surge_kw:.2f} kW",
-                )
-
-                inv_ok = (proposed_inv_kw >= effective_kw) and (proposed_inv_kw * 2.0 >= peak_surge_kw)
-                kwh_ok = usable_batt_kwh >= required_kwh_for_hours
-                pv_day_ok = pv_daily_gen_kwh >= pv_target_kwh
-
-                if inv_ok and kwh_ok and pv_day_ok:
-                    st.success(
-                        f"Setup verified: battery covers {storage_hours:g}h nighttime demand, "
-                        f"and PV ({pv_daily_gen_kwh:.1f} kWh/d) + grid assist ({grid_assist_kwh:.1f} kWh/d) cover daily load."
-                    )
-                else:
-                    fixes = []
-                    if not inv_ok:
-                        fixes.append(
-                            f"increase inverter capacity for {effective_kw:.2f} kW continuous / {peak_surge_kw:.2f} kW surge"
-                        )
-                    if not kwh_ok:
-                        fixes.append(
-                            f"add battery modules (need {required_kwh_for_hours:.2f} kWh usable vs {usable_batt_kwh:.2f} kWh; "
-                            f"covers ~{actual_hours_covered:.1f}h now)"
-                        )
-                    if not pv_day_ok:
-                        fixes.append(
-                            f"add PV panels (gen {pv_daily_gen_kwh:.2f} vs {pv_target_kwh:.2f} kWh/day target) "
-                            "or allow higher grid assist"
-                        )
-                    st.warning("Gap detected — suggested adjustments: " + "; ".join(fixes) + ".")
+            st.subheader("Day / Night Balance & Storage Check")
+            c1, c2, c3, c4 = st.columns(4)
+            c1.metric("Night Storage Needed", f"{required_kwh_for_hours:.2f} kWh", f"{storage_hours:g}h @ {night_avg_kw:.2f} kW")
+            c2.metric("Usable AC Battery Energy", f"{usable_batt_kwh:.2f} kWh", f"~{actual_hours_covered:.1f}h night cover")
+            c3.metric("PV Daily Gen vs Target", f"{pv_daily_gen_kwh:.2f} kWh/day", f"Target: {pv_target_kwh:.2f} kWh")
+            c4.metric("Proposed Inv. Continuous / 2x", f"{proposed_inv_kw:g} kW", f"2x: {proposed_inv_kw * 2:.1f} kW")
 
 # -------------------- TAB 4: METERS & 3-PHASE BALANCE --------------------
 with tab_phase:
@@ -767,90 +668,63 @@ with kpi_container:
 
 # -------------------- TAB 6: PERSIAN PROPOSAL GENERATOR (DOCX) --------------------
 with tab_proposal:
-    st.subheader("تولید خودکار پروپوزال فنی فارسی (Word / DOCX)")
+    st.subheader("تولید پروپوزال فنی فارسی (Word / DOCX)")
+    st.caption(f"ارائه‌دهنده ثابت: {FIXED_PROVIDER_COMPANY} ({FIXED_PROVIDER_BRAND}) | فونت ثابت: {FIXED_FONT_NAME}")
 
     p_col1, p_col2 = st.columns(2)
     with p_col1:
         prop_client_name = st.text_input("مشتری / کارفرما", value="جناب آقای ...")
-        prop_project_title = st.text_input("عنوان پروژه", value="سیستم خورشیدی ویلا")
-        prop_location = st.text_input("محل پروژه", value="تهران - لواسان")
+        prop_project_title = st.text_input("عنوان پروژه", value="سیستم خورشیدی ساختمان مسکونی")
+        prop_location = st.text_input("محل پروژه", value="تهران")
     with p_col2:
         prop_contact = st.text_input("شخص تماس", value="")
         prop_number = st.text_input("شماره پیشنهاد / تماس", value="")
-        prop_date = st.text_input("تاریخ پیشنهاد (شمسی)", value="1405/09/11")
+        prop_date = st.text_input("تاریخ پیشنهاد (شمسی)", value="1405/09/13")
 
-    # Smart Persian default for excluded loads
     auto_excluded_raw = excluded_df["Appliance"].tolist() if not excluded_df.empty else []
-    if any("chiller" in name.lower() for name in auto_excluded_raw):
-        default_excluded_fa = "چیلر مرکزی"
-    else:
-        default_excluded_fa = "، ".join(auto_excluded_raw)
+    default_excluded_fa = (
+        "چیلر مرکزی"
+        if any("chiller" in name.lower() for name in auto_excluded_raw)
+        else "، ".join(auto_excluded_raw)
+    )
 
-    o_col1, o_col2, o_col3, o_col4 = st.columns([1.6, 1.0, 1.0, 1.0])
+    o_col1, o_col2, o_col3, o_col4 = st.columns([1.5, 1.0, 1.0, 1.0])
     with o_col1:
         prop_excluded_fa = st.text_input(
-            "بارهای خارج از سایزینگ (در متن و جدول محدودیت‌ها)",
+            "بارهای خارج از سایزینگ",
             value=default_excluded_fa,
-            help="به‌صورت خودکار از ردیف‌های تیک‌نخورده جدول بارها خوانده می‌شود؛ می‌توانید به فارسی ویرایش کنید.",
         )
     with o_col2:
         included_solar_cable_m = int(
-            st.number_input("کابل Solar مشمول در پیشنهاد (متر)", min_value=0, max_value=500, value=50, step=10)
+            st.number_input("کابل Solar مشمول (متر)", min_value=0, max_value=500, value=50, step=10)
         )
     with o_col3:
-        gen_range_pct = st.slider("بازه نوسان تولید روزانه (±%)", 0, 20, 6, 1)
+        gen_range_pct = st.number_input("نوسان تولید روزانه (±%)", min_value=0, max_value=25, value=6, step=1)
     with o_col4:
-        prop_font = st.selectbox("فونت خروجی Word", ["Tahoma", "Vazirmatn", "B Nazanin", "IRANSans"], index=0)
-
-    with st.expander("تنظیمات شرکت ارائه‌دهنده و سربرگ پروپوزال", expanded=False):
-        pr_c1, pr_c2 = st.columns(2)
-        with pr_c1:
-            prop_title = st.text_input("عنوان اصلی سربرگ", value="پروپوزال فنی")
-            prop_subtitle_en = st.text_input("زیرعنوان انگلیسی", value="TECHNICAL PROPOSAL")
-            provider_company = st.text_input("نام شرکت", value="شرکت پایش انرژی مبنا")
-            provider_brand = st.text_input("نام برند", value="برند راهکارهای ذخیره‌سازی انرژی: RAIMAX")
-        with pr_c2:
-            provider_website = st.text_input("وب‌سایت", value="www.payesh.energy")
-            provider_email = st.text_input("ایمیل", value="info@payesh.energy")
-            provider_phone = st.text_input("تلفن", value="+98 21 91 07 0148")
-            prepared_by = st.text_input("مسئول تهیه", value="")
+        prepared_by = st.text_input("مسئول تهیه", value="")
 
     include_appendix = st.checkbox(
         "افزودن پیوست مهندسی (جداول MPPT، تراز سه‌فاز، کابل‌کشی و تجهیزات حفاظتی) در صفحه پایانی",
         value=False,
     )
 
-    # Calculate daily generation range cleanly
     daily_gen_min = max(0.0, round(pv_daily_gen_kwh * (1.0 - gen_range_pct / 100.0)))
     daily_gen_max = max(daily_gen_min, round(pv_daily_gen_kwh * (1.0 + gen_range_pct / 100.0)))
 
-    # Live preview table matching proposal
-    st.markdown("**پیش‌نمایش جدول مشخصات پیشنهادی (اعداد زنده از محاسبات)**")
-    phase_en_lbl = "3ph" if ac_is_3p else "1ph"
-    inv_mode_en = "On-Grid" if system_mode == "On-Grid (No Battery)" else ("Off-Grid" if off_grid_mode else "Hybrid")
-    preview_df = pd.DataFrame([
-        {"مولفه": "پنل خورشیدی", "مقدار پیشنهادی": f"{installed_panels} عدد × {panel_watt:g} W", "توضیح": f"ظرفیت کل آرایه: {installed_pv_kwp:.1f} kWp"},
-        {"مولفه": "اینورتر", "مقدار پیشنهادی": f"{proposed_inv_kw:g} kW - {phase_en_lbl} {inv_mode_en}", "توضیح": f"حداقل توان محاسبه‌شده: {rec_inv_kva:.2f} kVA"},
-        {"مولفه": "باتری", "مقدار پیشنهادی": f"{installed_kwh:.1f} kWh" if system_mode != "On-Grid (No Battery)" else "ندارد", "توضیح": f"{num_packs} ماژول × {pack_kwh:g} kWh" if system_mode != "On-Grid (No Battery)" else "سیستم متصل به شبکه"},
-        {"مولفه": "کابل Solar", "مقدار پیشنهادی": f"{included_solar_cable_m} متر", "توضیح": "کابل مازاد در صورت نیاز با هزینه کارفرما"},
-        {"مولفه": "تولید روزانه", "مقدار پیشنهادی": f"{daily_gen_min:.0f} - {daily_gen_max:.0f} kWh", "توضیح": f"میانگین برآوردی: {pv_daily_gen_kwh:.1f} kWh/day"},
-    ])
-    st.dataframe(preview_df, use_container_width=True, hide_index=True)
-
     proposal_bytes = build_persian_proposal_docx(
-        proposal_title=prop_title,
-        proposal_subtitle_en=prop_subtitle_en,
+        proposal_title=FIXED_PROPOSAL_TITLE,
+        proposal_subtitle_en=FIXED_PROPOSAL_SUBTITLE_EN,
         client_name=prop_client_name,
         project_title=prop_project_title,
         project_location=prop_location,
         contact_person=prop_contact,
         proposal_number=prop_number,
         proposal_date=prop_date,
-        provider_company=provider_company,
-        provider_brand=provider_brand,
-        provider_website=provider_website,
-        provider_email=provider_email,
-        provider_phone=provider_phone,
+        provider_company=FIXED_PROVIDER_COMPANY,
+        provider_brand=FIXED_PROVIDER_BRAND,
+        provider_website=FIXED_PROVIDER_WEBSITE,
+        provider_email=FIXED_PROVIDER_EMAIL,
+        provider_phone=FIXED_PROVIDER_PHONE,
         prepared_by=prepared_by,
         system_mode=system_mode,
         installed_panels=installed_panels,
@@ -866,7 +740,7 @@ with tab_proposal:
         included_solar_cable_m=included_solar_cable_m,
         excluded_loads_fa=prop_excluded_fa,
         meters_df=meters_clean,
-        font_name=prop_font,
+        font_name=FIXED_FONT_NAME,
         include_appendix=include_appendix,
         mppt_df=mppt_df,
         meter_summary_df=summary_df,
@@ -888,7 +762,7 @@ with tab_report:
     st.subheader("Engineering Summary & Technical Exports")
 
     summary_metrics_df = pd.DataFrame([
-        {"Parameter": "Building Template", "Value": tpl_labels.get(selected_tpl, selected_tpl)},
+        {"Parameter": "Base Building Profile", "Value": tpl_label_fixed},
         {"Parameter": "System Architecture", "Value": system_mode},
         {"Parameter": "Design Daily Energy (kWh/day)", "Value": round(design_daily_kwh, 2)},
         {"Parameter": "Estimated Daily PV Gen (kWh/day)", "Value": round(pv_daily_gen_kwh, 2)},
@@ -919,87 +793,10 @@ with tab_report:
         prot_df=prot_df,
     )
 
-    active_names_list = active["Appliance"].tolist() if not active.empty else ["None"]
-    excluded_names_list = excluded_df["Appliance"].tolist() if not excluded_df.empty else ["None"]
-    meters_summary_lines = [
-        f"- {r['Meter']}: Phase={r['Phase']}, Breaker={r['Amps']:.0f}A, ATS={'ENABLED' if r['ATS'] else 'DISABLED'}"
-        for _, r in meters_clean.iterrows()
-    ] or ["- No meters defined"]
-
-    t_cell_max = t_amb_max + cell_temp_rise
-    calc_report_lines = [
-        "SOLAR PV, INVERTER, BATTERY & BOS — ENGINEERING AUDIT REPORT",
-        "=" * 74,
-        f"Building Template          : {tpl_labels.get(selected_tpl, selected_tpl)}",
-        f"System Architecture        : {system_mode}",
-        "",
-        "1. INCLUDED & EXCLUDED LOADS",
-        "-" * 52,
-        f"Active Loads ({len(active)})        : {', '.join(active_names_list)}",
-        f"Excluded Loads (Select=OFF): {', '.join(excluded_names_list)}",
-        "",
-        "2. METERS & ATS CONFIGURATION",
-        "-" * 52,
-        *meters_summary_lines,
-        "",
-        "3. APPLIED FACTORS & ASSUMPTIONS",
-        "-" * 52,
-        f"- Design Safety Margin         : {safety_margin:.2f}x",
-        f"- Peak Sun Hours (PSH)         : {psh:.2f} h/day",
-        f"- Diversity Factor (DF)        : {diversity:.2f}",
-        f"- Power Factor (cos phi)       : {pf:.2f}",
-        f"- Performance Ratio (PR)       : {pr * 100:.2f}% "
-        f"[Inv_Eff={inv_eff:.2f}, Soiling={soiling:.2f}, Temp={temp_factor:.2f}, Cloud={cloud_factor:.2f}, Wiring={wiring_factor:.2f}]",
-        f"- Site Ambient Temp Min / Max  : {t_amb_min:.1f} C / {t_amb_max:.1f} C (T_cell_max = {t_cell_max:.1f} C)",
-        f"- Panel Temp Coeffs            : Beta_Voc = {beta_voc:.2f}%/C, Beta_Vmp = {beta_vmp:.2f}%/C",
-        f"- Roof Spacing Factor (1/GCR)  : {area_factor:.2f}x ({mount_type})",
-        f"- Max 3P Single-Phase Share    : {max_phase_share_pct:.1f}%",
-        f"- Max Voltage Drop Limits      : DC String = {dc_max_vd_pct:.1f}% ({dc_len_m:.1f}m), "
-        f"Battery DC = {batt_max_vd_pct:.1f}% ({batt_len_m:.1f}m), AC Feeder = {ac_max_vd_pct:.1f}% ({ac_len_m:.1f}m, {ac_conductor})",
-    ]
-
-    if system_mode != "On-Grid (No Battery)":
-        calc_report_lines.extend([
-            f"- Battery Parameters           : DoD = {dod * 100:.0f}%, Eff = {batt_eff * 100:.0f}%, "
-            f"Autonomy = {autonomy_days:.3f} days ({storage_hours:.1f} h), Max C-Rate = {max_c_rate:.2f}C, V_nom = {batt_voltage:g}V",
-            f"- Day / Night Parameters       : Night Share = {night_load_share_pct:.1f}%, "
-            f"Grid Assist = {grid_assist_kw:.2f} kW x {grid_assist_hours:.1f} h/day ({grid_assist_kwh:.2f} kWh/day)",
-        ])
-
-    calc_report_lines.extend([
-        "",
-        "4. SIZING FORMULAS & RESULTS",
-        "-" * 52,
-        f"[A] Energy Demand : E_load = {load_daily_kwh:.2f} kWh/day | E_design = {design_daily_kwh:.2f} kWh/day",
-        f"[B] PV Array      : Req = {pv_kwp:.2f} kWp ({req_panels} panels) | Installed = {installed_pv_kwp:.2f} kWp ({installed_panels} x {panel_watt:.0f} Wp)",
-        f"    Roof & Gen    : Net = {net_area_m2:.1f} m2 | Roof = {req_roof_m2:.1f} m2 | Daily Gen = {pv_daily_gen_kwh:.2f} kWh/day",
-        f"[C] String Window : Voc@{t_amb_min:g}C = {v_bounds['voc_cold']:.1f}V | Vmp@{t_cell_max:g}C = {v_bounds['vmp_hot']:.1f}V | "
-        f"Valid = {v_bounds['n_min_vmp']}..{v_bounds['n_max_voc']} ({total_strings} x {panels_per_string})",
-        f"[D] Inverter      : Running = {running_kw:.2f} kW | Div = {effective_kw:.2f} kW | Surge = {peak_surge_kw:.2f} kW | "
-        f"Min = {rec_inv_kva:.2f} kVA | Proposed = {proposed_inv_kw:g} kW (DC/AC = {dc_ac_ratio:.2f})",
-        f"[E] Battery       : Backup = {backup_daily_kwh:.2f} kWh/day | Installed = {installed_kwh:.2f} kWh ({num_packs} x {pack_kwh:.2f} kWh) | "
-        f"Usable AC = {usable_batt_kwh:.2f} kWh (~{actual_hours_covered:.1f}h night)",
-    ])
-
-    calc_report_text = "\n".join(calc_report_lines)
-
-    dl1, dl2 = st.columns(2)
-    with dl1:
-        st.download_button(
-            label="Download Engineering Report (.xlsx)",
-            data=excel_bytes,
-            file_name="solar_engineering_report.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            use_container_width=True,
-        )
-    with dl2:
-        st.download_button(
-            label="Download Audit Report (.txt)",
-            data=calc_report_text.encode("utf-8"),
-            file_name="solar_engineering_audit_report.txt",
-            mime="text/plain",
-            use_container_width=True,
-        )
-
-    with st.expander("View Full Calculation Audit Report", expanded=False):
-        st.code(calc_report_text, language="text")
+    st.download_button(
+        label="Download Engineering Report (.xlsx)",
+        data=excel_bytes,
+        file_name="solar_engineering_report.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        use_container_width=True,
+    )
