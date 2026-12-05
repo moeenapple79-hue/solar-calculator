@@ -43,14 +43,17 @@ def _prepare_loads_df(df: pd.DataFrame) -> pd.DataFrame:
             "Critical", "Pin Meter", "Pin Phase"
         ])
     if "Critical" not in out.columns:
-        out["Critical"] = True
-    out["Critical"] = out.apply(
-        lambda r: False if _is_excluded_chiller(r.get("Appliance", "")) else True,
-        axis=1,
-    )
+        out["Critical"] = out.apply(
+            lambda r: False if _is_excluded_chiller(r.get("Appliance", "")) else True,
+            axis=1,
+        )
+    else:
+        out["Critical"] = out["Critical"].fillna(False).astype(bool)
+
     if "Backup Max Hours" not in out.columns:
         out["Backup Max Hours"] = 0.0
     out["Backup Max Hours"] = out["Backup Max Hours"].fillna(0.0).astype(float)
+
     if "Pin Meter" not in out.columns:
         out["Pin Meter"] = "Auto"
     if "Pin Phase" not in out.columns:
@@ -488,12 +491,19 @@ usable_batt_kwh = 0.0
 pv_daily_gen_kwh = installed_pv_kwp * psh * pr
 
 with tab_batt:
-    st.subheader("Battery Bank Sizing")
+    st.subheader("Battery Bank Sizing (Critical / Backup Loads)")
     if system_mode == "On-Grid (No Battery)":
         st.info("On-Grid mode selected: no battery bank is required.")
     else:
-        b_items = active[active["Critical"]] if system_mode == "Hybrid (Backup Critical Loads)" else active
-        if not b_items.empty:
+        if system_mode == "Hybrid (Backup Critical Loads)":
+            b_items = active[active["Critical"]].copy()
+        else:
+            # In Off-Grid mode, all selected loads (excluding chiller if Critical is unchecked) are considered
+            b_items = active[active["Critical"]].copy() if "Critical" in active.columns else active.copy()
+
+        if b_items.empty:
+            st.warning("No active load has 'Critical' checked for battery backup.")
+        else:
             backup_peak_kw = ((b_items["Qty"] * b_items["Power (W)"]).sum() / 1000.0) * diversity
             for _, row in b_items.iterrows():
                 cap_h = float(row["Backup Max Hours"])
@@ -510,7 +520,7 @@ with tab_batt:
         usable_batt_kwh = installed_kwh * dod * batt_eff * inv_eff
 
         b1, b2, b3, b4, b5 = st.columns(5)
-        b1.metric("Backup Energy Needed", f"{backup_required_kwh_raw:.1f} kWh")
+        b1.metric("Critical Backup Energy", f"{backup_required_kwh_raw:.1f} kWh")
         b2.metric("Required Capacity", f"{req_batt_kwh:.2f} kWh")
         b3.metric(f"Capacity @ {batt_voltage:g}V", f"{req_batt_ah:.0f} Ah")
         b4.metric(f"Modules ({pack_kwh:g} kWh)", f"{num_packs} pcs")
