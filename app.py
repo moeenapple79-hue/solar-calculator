@@ -665,6 +665,12 @@ with tab_batt:
             f"{total_batt_discharge_kw:.1f} kW",
             f"Usable AC: {usable_batt_kwh:.2f} kWh",
         )
+        st.caption(
+    f"Sizing Breakdown -> Energy: **{batt_kwh_energy:.2f} kWh** | "
+    f"Discharge/C-Rate: **{batt_kwh_power:.2f} kWh** | "
+    f"Inverter Ratio ({inv_ratio_mult:g}x of {proposed_inv_kw:g} kW): **{batt_kwh_inv_ratio:.2f} kWh** | "
+    f"Raw Required: **{req_batt_kwh:.2f} kWh**"
+)
 
         if total_batt_discharge_kw < proposed_inv_kw and num_packs > 0:
             st.warning(
