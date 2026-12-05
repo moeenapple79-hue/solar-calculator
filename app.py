@@ -16,7 +16,7 @@ from engine import (
 )
 from proposal_docx import build_persian_proposal_docx
 
-st.set_page_config(page_title="Solar PV, Battery, Load Balancer & Proposal Generator", layout="wide")
+st.set_page_config(page_title="Solar PV, Battery & Proposal Generator", layout="wide")
 
 # Fixed initial template & non-editable branding constants
 DEFAULT_TEMPLATE_KEY = "standard_house"
@@ -28,6 +28,24 @@ FIXED_PROVIDER_BRAND = "برند راهکارهای ذخیره‌سازی انر
 FIXED_PROVIDER_WEBSITE = "www.payesh.energy"
 FIXED_PROVIDER_EMAIL = "info@payesh.energy"
 FIXED_PROVIDER_PHONE = "+98 21 91 07 0148"
+
+
+def _meters_for_template(tpl_key: str) -> pd.DataFrame:
+    if tpl_key == "standard_house":
+        return pd.DataFrame([
+            {"Meter": "Meter 1 (Main)", "Phase": "1P", "Amps": 32, "ATS": True},
+        ])
+    if tpl_key == "villa":
+        return pd.DataFrame([
+            {"Meter": "Meter 1", "Phase": "3P", "Amps": 40, "ATS": True},
+            {"Meter": "Meter 2", "Phase": "1P", "Amps": 25, "ATS": True},
+            {"Meter": "Meter 3", "Phase": "1P", "Amps": 25, "ATS": False},
+        ])
+    fallback_df = get_default_meters_for_template(tpl_key)
+    return fallback_df.copy() if fallback_df is not None and not fallback_df.empty else pd.DataFrame([
+        {"Meter": "Meter 1", "Phase": "1P", "Amps": 32, "ATS": True},
+    ])
+
 
 CATALOG_PATH = Path(__file__).parent / "data" / "catalog.json"
 catalog = load_catalog_data(CATALOG_PATH)
@@ -42,11 +60,20 @@ panel_map = {p["name"]: p for p in panel_presets}
 inv_map = {i["name"]: i for i in inverter_presets}
 batt_map = {b["name"]: b for b in battery_presets}
 
-initial_tpl_key = (
-    DEFAULT_TEMPLATE_KEY
-    if DEFAULT_TEMPLATE_KEY in building_templates
-    else (list(building_templates.keys())[0] if building_templates else DEFAULT_TEMPLATE_KEY)
-)
+tpl_keys = list(building_templates.keys()) if building_templates else ["standard_house", "villa"]
+if "standard_house" in tpl_keys and tpl_keys[0] != "standard_house":
+    tpl_keys.remove("standard_house")
+    tpl_keys.insert(0, "standard_house")
+
+tpl_labels = {
+    k: building_templates[k].get("label", k) if k in building_templates else k
+    for k in tpl_keys
+}
+
+initial_tpl_key = DEFAULT_TEMPLATE_KEY if DEFAULT_TEMPLATE_KEY in tpl_keys else tpl_keys[0]
+if "selected_tpl_key" not in st.session_state:
+    st.session_state["selected_tpl_key"] = initial_tpl_key
+
 initial_tpl_apps = building_templates.get(initial_tpl_key, {}).get("appliances", [])
 
 if "loads_df" not in st.session_state:
@@ -56,12 +83,25 @@ if "loads_df" not in st.session_state:
         st.session_state["loads_df"] = default_appliances_df.copy()
 
 if "meters_df" not in st.session_state:
-    st.session_state["meters_df"] = get_default_meters_for_template(initial_tpl_key).copy()
+    st.session_state["meters_df"] = _meters_for_template(initial_tpl_key)
 
 if "loads_editor_ver" not in st.session_state:
     st.session_state["loads_editor_ver"] = 0
 if "meters_editor_ver" not in st.session_state:
     st.session_state["meters_editor_ver"] = 0
+
+
+def _on_template_change():
+    tpl_key = st.session_state.get("selected_tpl_key", initial_tpl_key)
+    tpl_apps = building_templates.get(tpl_key, {}).get("appliances", [])
+    if tpl_apps:
+        st.session_state["loads_df"] = pd.DataFrame(tpl_apps).copy()
+    elif not default_appliances_df.empty:
+        st.session_state["loads_df"] = default_appliances_df.copy()
+    st.session_state["meters_df"] = _meters_for_template(tpl_key)
+    st.session_state["loads_editor_ver"] += 1
+    st.session_state["meters_editor_ver"] += 1
+
 
 st.title("Solar PV, Inverter, Battery & Proposal Generator")
 
@@ -217,11 +257,15 @@ tab_loads, tab_pv, tab_batt, tab_phase, tab_bos, tab_proposal, tab_report = st.t
     "7. Technical Reports",
 ])
 
-tpl_label_fixed = building_templates.get(initial_tpl_key, {}).get("label", initial_tpl_key)
-
 # -------------------- TAB 1: LOADS & METERS --------------------
 with tab_loads:
-    st.caption(f"Base Template: **{tpl_label_fixed}**")
+    selected_tpl = st.selectbox(
+        "Building Type",
+        options=tpl_keys,
+        key="selected_tpl_key",
+        format_func=lambda k: tpl_labels.get(k, k),
+        on_change=_on_template_change,
+    )
 
     with st.expander("Smart Building Load Estimator (Optional)", expanded=False):
         b_col1, b_col2, b_col3 = st.columns(3)
@@ -484,18 +528,6 @@ with tab_pv:
             f"Required array ({req_panels} panels) exceeds current inverter MPPT capacity "
             f"(max {int(num_mppts * max_str_per_mppt * v_bounds['n_max_voc'])} panels). "
             "Increase MPPT inputs, strings/MPPT, or split across multiple inverters."
-        )
-
-    if avail_roof_m2 > 0 and req_roof_m2 > avail_roof_m2:
-        max_fit_panels = (
-            int(math.floor(avail_roof_m2 / (single_panel_m2 * area_factor)))
-            if (single_panel_m2 * area_factor) > 0
-            else 0
-        )
-        max_fit_kwp = (max_fit_panels * panel_watt) / 1000.0
-        st.error(
-            f"Roof area shortage: required {req_roof_m2:.1f} m² vs available {avail_roof_m2:.1f} m². "
-            f"Maximum physical fit: {max_fit_panels} panels ({max_fit_kwp:.2f} kWp)."
         )
 
     if dc_ac_ratio > 1.35:
@@ -762,7 +794,7 @@ with tab_report:
     st.subheader("Engineering Summary & Technical Exports")
 
     summary_metrics_df = pd.DataFrame([
-        {"Parameter": "Base Building Profile", "Value": tpl_label_fixed},
+        {"Parameter": "Building Type", "Value": tpl_labels.get(selected_tpl, selected_tpl)},
         {"Parameter": "System Architecture", "Value": system_mode},
         {"Parameter": "Design Daily Energy (kWh/day)", "Value": round(design_daily_kwh, 2)},
         {"Parameter": "Estimated Daily PV Gen (kWh/day)", "Value": round(pv_daily_gen_kwh, 2)},
