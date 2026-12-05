@@ -79,19 +79,29 @@ with st.sidebar:
             batt_preset_name = st.selectbox("Battery Preset", list(batt_map.keys()), index=0)
             b_pre = batt_map[batt_preset_name]
 
-            dod = st.slider("Depth of Discharge (DoD)", 0.40, 0.95, float(b_pre.get("dod", 0.85)), 0.05)
-            batt_eff = st.slider("Battery Efficiency", 0.75, 0.98, float(b_pre.get("eff", 0.95)), 0.01)
+            dod = st.slider(
+                "Depth of Discharge (DoD)", 0.40, 0.95, float(b_pre.get("dod", 0.85)), 0.05,
+                key=f"batt_dod_{batt_preset_name}",
+            )
+            batt_eff = st.slider(
+                "Battery Efficiency", 0.75, 0.98, float(b_pre.get("eff", 0.95)), 0.01,
+                key=f"batt_eff_{batt_preset_name}",
+            )
             volt_opts = [24.0, 48.0, 51.2, 200.0, 400.0]
             pre_v = float(b_pre.get("voltage", 51.2))
             v_idx = volt_opts.index(pre_v) if pre_v in volt_opts else 2
-            batt_voltage = st.selectbox("Nominal Battery Voltage (V)", volt_opts, index=v_idx)
-            pack_kwh = st.number_input(
-                "Standard Battery Module (kWh)",
-                min_value=1.0,
-                value=float(b_pre.get("module_kwh", 5.12)),
-                step=0.5,
+            batt_voltage = st.selectbox(
+                "Nominal Battery Voltage (V)", volt_opts, index=v_idx,
+                key=f"batt_v_{batt_preset_name}",
             )
-            max_c_rate = st.slider("Max Discharge C-Rate", 0.2, 1.5, float(b_pre.get("max_c_rate", 0.5)), 0.1)
+            pack_kwh = st.number_input(
+                "Standard Battery Module (kWh)", min_value=1.0, value=float(b_pre.get("module_kwh", 5.12)), step=0.5,
+                key=f"batt_kwh_{batt_preset_name}",
+            )
+            max_c_rate = st.slider(
+                "Max Discharge C-Rate", 0.2, 1.5, float(b_pre.get("max_c_rate", 0.5)), 0.1,
+                key=f"batt_c_{batt_preset_name}",
+            )
 
             st.markdown("---")
             check_all_active_peak = st.checkbox("Day/Night & Grid-Assist Check", value=True)
@@ -104,36 +114,95 @@ with st.sidebar:
         panel_preset_name = st.selectbox("PV Panel Preset", list(panel_map.keys()), index=0)
         p_pre = panel_map[panel_preset_name]
 
-        panel_watt = st.number_input("Panel Power (Wp)", min_value=100.0, value=float(p_pre.get("watt", 580.0)), step=10.0)
-        panel_voc = st.number_input("Panel Voc @ STC (V)", min_value=15.0, value=float(p_pre.get("voc", 51.4)), step=0.5)
-        panel_vmp = st.number_input("Panel Vmp @ STC (V)", min_value=12.0, value=float(p_pre.get("vmp", 43.2)), step=0.5)
-        panel_imp = st.number_input("Panel Imp @ STC (A)", min_value=1.0, value=float(p_pre.get("imp", 13.43)), step=0.2)
-        panel_isc = st.number_input("Panel Isc @ STC (A)", min_value=1.0, value=float(p_pre.get("isc", 14.30)), step=0.2)
-        beta_voc = st.number_input("Temp Coeff Voc (%/°C)", max_value=-0.05, value=float(p_pre.get("beta_voc", -0.26)), step=0.01)
-        beta_vmp = st.number_input("Temp Coeff Vmp (%/°C)", max_value=-0.05, value=float(p_pre.get("beta_vmp", -0.32)), step=0.01)
+        panel_watt = st.number_input(
+            "Panel Power (Wp)", min_value=100.0, value=float(p_pre.get("watt", 580.0)), step=10.0,
+            key=f"p_watt_{panel_preset_name}",
+        )
+        panel_voc = st.number_input(
+            "Panel Voc @ STC (V)", min_value=15.0, value=float(p_pre.get("voc", 51.4)), step=0.5,
+            key=f"p_voc_{panel_preset_name}",
+        )
+        panel_vmp = st.number_input(
+            "Panel Vmp @ STC (V)", min_value=12.0, value=float(p_pre.get("vmp", 43.2)), step=0.5,
+            key=f"p_vmp_{panel_preset_name}",
+        )
+        panel_imp = st.number_input(
+            "Panel Imp @ STC (A)", min_value=1.0, value=float(p_pre.get("imp", 13.43)), step=0.2,
+            key=f"p_imp_{panel_preset_name}",
+        )
+        panel_isc = st.number_input(
+            "Panel Isc @ STC (A)", min_value=1.0, value=float(p_pre.get("isc", 14.30)), step=0.2,
+            key=f"p_isc_{panel_preset_name}",
+        )
+        beta_voc = st.number_input(
+            "Temp Coeff Voc (%/°C)", max_value=-0.05, value=float(p_pre.get("beta_voc", -0.26)), step=0.01,
+            key=f"p_bvoc_{panel_preset_name}",
+        )
+        beta_vmp = st.number_input(
+            "Temp Coeff Vmp (%/°C)", max_value=-0.05, value=float(p_pre.get("beta_vmp", -0.32)), step=0.01,
+            key=f"p_bvmp_{panel_preset_name}",
+        )
+        panel_length_m = st.number_input(
+            "Panel Length (m)", min_value=0.5, value=float(p_pre.get("length_m", 2.278)), step=0.01, format="%.3f",
+            key=f"p_len_{panel_preset_name}",
+        )
+        panel_width_m = st.number_input(
+            "Panel Width (m)", min_value=0.5, value=float(p_pre.get("width_m", 1.134)), step=0.01, format="%.3f",
+            key=f"p_wid_{panel_preset_name}",
+        )
+
+        
         t_amb_min = st.number_input("Min Ambient Temp (°C)", min_value=-40.0, max_value=25.0, value=-5.0, step=1.0)
         t_amb_max = st.number_input("Max Ambient Temp (°C)", min_value=15.0, max_value=60.0, value=45.0, step=1.0)
         cell_temp_rise = st.slider("Cell Temp Rise over Ambient (°C)", 15.0, 35.0, 28.0, 1.0)
-        panel_length_m = st.number_input("Panel Length (m)", min_value=0.5, value=float(p_pre.get("length_m", 2.278)), step=0.01, format="%.3f")
-        panel_width_m = st.number_input("Panel Width (m)", min_value=0.5, value=float(p_pre.get("width_m", 1.134)), step=0.01, format="%.3f")
         mount_type = st.selectbox("Mounting Type", ["Flat Roof (Tilted Rows)", "Pitched Roof (Flush Mount)"])
         default_area_factor = 1.85 if mount_type == "Flat Roof (Tilted Rows)" else 1.20
-        area_factor = st.slider("Roof Spacing Factor (1 / GCR)", 1.05, 2.50, default_area_factor, 0.05)
+        area_factor = st.slider(
+            "Roof Spacing Factor (1 / GCR)", 1.05, 2.50, default_area_factor, 0.05,
+            key=f"area_factor_{mount_type}",
+        )
         avail_roof_m2 = st.number_input("Available Roof Area (m², 0 = No Limit)", min_value=0.0, value=0.0, step=5.0)
 
     with st.expander("3. Inverter & MPPT Limits", expanded=False):
         inv_preset_name = st.selectbox("Inverter Preset", list(inv_map.keys()), index=0)
         i_pre = inv_map[inv_preset_name]
 
-        max_phase_share_pct = st.slider("Max 3P Single-Phase Output (%)", 33.3, 50.0, float(i_pre.get("phase_share_pct", 50.0)), 0.1)
-        selected_3p_inv_kw = st.number_input("Fixed 3P Inverter Rating (kW, 0 = Auto)", min_value=0.0, value=float(i_pre.get("rated_kw", 0.0)), step=1.0)
-        inv_vdc_max = st.number_input("Inverter Max DC Voltage (V)", min_value=150.0, value=float(i_pre.get("vdc_max", 1000.0)), step=50.0)
-        mppt_vmin = st.number_input("MPPT Min Voltage (V)", min_value=60.0, value=float(i_pre.get("mppt_vmin", 200.0)), step=10.0)
-        mppt_vmax = st.number_input("MPPT Max Voltage (V)", min_value=120.0, value=float(i_pre.get("mppt_vmax", 850.0)), step=10.0)
-        num_mppts = st.number_input("Number of MPPT Inputs", min_value=1, max_value=12, value=int(i_pre.get("num_mppts", 2)), step=1)
-        max_str_per_mppt = st.number_input("Max Strings per MPPT", min_value=1, max_value=4, value=int(i_pre.get("max_str_per_mppt", 2)), step=1)
-        mppt_imp_max = st.number_input("MPPT Max Operating Current Imp (A)", min_value=5.0, value=float(i_pre.get("imp_max", 26.0)), step=1.0)
-        mppt_isc_max = st.number_input("MPPT Max Short-Circuit Current Isc (A)", min_value=5.0, value=float(i_pre.get("isc_max", 34.0)), step=1.0)
+        max_phase_share_pct = st.slider(
+            "Max 3P Single-Phase Output (%)", 33.3, 50.0, float(i_pre.get("phase_share_pct", 50.0)), 0.1,
+            key=f"inv_pshare_{inv_preset_name}",
+        )
+        selected_3p_inv_kw = st.number_input(
+            "Fixed 3P Inverter Rating (kW, 0 = Auto)", min_value=0.0, value=float(i_pre.get("rated_kw", 0.0)), step=1.0,
+            key=f"inv_kw_{inv_preset_name}",
+        )
+        inv_vdc_max = st.number_input(
+            "Inverter Max DC Voltage (V)", min_value=150.0, value=float(i_pre.get("vdc_max", 1000.0)), step=50.0,
+            key=f"inv_vdc_{inv_preset_name}",
+        )
+        mppt_vmin = st.number_input(
+            "MPPT Min Voltage (V)", min_value=60.0, value=float(i_pre.get("mppt_vmin", 200.0)), step=10.0,
+            key=f"inv_vmin_{inv_preset_name}",
+        )
+        mppt_vmax = st.number_input(
+            "MPPT Max Voltage (V)", min_value=120.0, value=float(i_pre.get("mppt_vmax", 850.0)), step=10.0,
+            key=f"inv_vmax_{inv_preset_name}",
+        )
+        num_mppts = st.number_input(
+            "Number of MPPT Inputs", min_value=1, max_value=12, value=int(i_pre.get("num_mppts", 2)), step=1,
+            key=f"inv_nmppt_{inv_preset_name}",
+        )
+        max_str_per_mppt = st.number_input(
+            "Max Strings per MPPT", min_value=1, max_value=4, value=int(i_pre.get("max_str_per_mppt", 2)), step=1,
+            key=f"inv_str_{inv_preset_name}",
+        )
+        mppt_imp_max = st.number_input(
+            "MPPT Max Operating Current Imp (A)", min_value=5.0, value=float(i_pre.get("imp_max", 26.0)), step=1.0,
+            key=f"inv_imp_{inv_preset_name}",
+        )
+        mppt_isc_max = st.number_input(
+            "MPPT Max Short-Circuit Current Isc (A)", min_value=5.0, value=float(i_pre.get("isc_max", 34.0)), step=1.0,
+            key=f"inv_isc_{inv_preset_name}",
+        )
 
     with st.expander("4. Cabling & Protection (BoS)", expanded=False):
         dc_len_m = st.number_input("DC String Length — One-Way (m)", min_value=1.0, value=20.0, step=1.0)
