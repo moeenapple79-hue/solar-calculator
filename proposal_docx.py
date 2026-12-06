@@ -24,7 +24,7 @@ DEFAULT_PROPOSAL_SUBTITLE_EN = "TECHNICAL PROPOSAL"
 DEFAULT_PROVIDER_COMPANY_FA = "شرکت پایش انرژی مبنا"
 DEFAULT_PROVIDER_BRAND_FA = "برند راهکارهای ذخیره‌سازی انرژی: RAIMAX"
 DEFAULT_CLIENT_NAME_FA = "جناب آقای ..."
-DEFAULT_PROJECT_TITLE_FA = "سیستم خورشیدی ساختمان مسکونی"
+DEFAULT_PROJECT_TITLE_FA = "سیستم خورشیدی و ذخیره‌سازی انرژی ساختمان مسکونی"
 DEFAULT_PROJECT_LOCATION_FA = "تهران"
 
 PERSIAN_NUM_WORDS = {
@@ -198,7 +198,6 @@ def _add_styled_table(
     for idx, w in enumerate(col_widths_cm):
         table.columns[idx].width = Cm(w)
 
-    # Header row
     hdr_cells = table.rows[0].cells
     trPr = table.rows[0]._tr.get_or_add_trPr()
     trPr.append(OxmlElement("w:tblHeader"))
@@ -216,7 +215,6 @@ def _add_styled_table(
         _set_paragraph_rtl(p, rtl)
         _add_styled_run(p, str(text), font_name=font_name, size_pt=9.5, bold=True, color=WHITE_RGB, rtl=rtl)
 
-    # Data rows
     for r_idx, row_vals in enumerate(rows):
         row_cells = table.rows[r_idx + 1].cells
         bg = ALT_ROW_HEX if r_idx % 2 == 1 else "FFFFFF"
@@ -307,15 +305,24 @@ def build_persian_proposal_docx(
 ) -> bytes:
     doc = Document()
 
+    is_ongrid = system_mode == "On-Grid (No Battery)"
+    is_offgrid = system_mode == "Off-Grid (All Loads)"
+    is_no_pv = system_mode == "Backup Only / UPS (No PV)"
+
+    default_title_fa = (
+        "سیستم برق اضطراری و ذخیره‌سازی انرژی (UPS)"
+        if is_no_pv
+        else DEFAULT_PROJECT_TITLE_FA
+    )
+
     proposal_title = _resolve_fa_text(proposal_title, DEFAULT_PROPOSAL_TITLE_FA)
     proposal_subtitle_en = (proposal_subtitle_en or DEFAULT_PROPOSAL_SUBTITLE_EN).strip()
     provider_company = _resolve_fa_text(provider_company, DEFAULT_PROVIDER_COMPANY_FA)
     provider_brand = _resolve_fa_text(provider_brand, DEFAULT_PROVIDER_BRAND_FA)
     client_name = _resolve_fa_text(client_name, DEFAULT_CLIENT_NAME_FA)
-    project_title = _resolve_fa_text(project_title, DEFAULT_PROJECT_TITLE_FA)
+    project_title = _resolve_fa_text(project_title, default_title_fa)
     project_location = _resolve_fa_text(project_location, DEFAULT_PROJECT_LOCATION_FA)
 
-    # A4 page setup
     for section in doc.sections:
         section.page_width = Cm(21.0)
         section.page_height = Cm(29.7)
@@ -326,10 +333,18 @@ def build_persian_proposal_docx(
 
     phase_fa = "سه‌فاز" if ac_is_3p else "تک‌فاز"
     phase_en = "3ph" if ac_is_3p else "1ph"
-    is_ongrid = system_mode == "On-Grid (No Battery)"
-    is_offgrid = system_mode == "Off-Grid (All Loads)"
-    inv_type_fa = "آن‌گرید" if is_ongrid else ("آف‌گرید" if is_offgrid else "هیبریدی")
-    inv_type_en = "On-Grid" if is_ongrid else ("Off-Grid" if is_offgrid else "Hybrid")
+    if is_ongrid:
+        inv_type_fa = "آن‌گرید"
+        inv_type_en = "On-Grid"
+    elif is_offgrid:
+        inv_type_fa = "آف‌گرید"
+        inv_type_en = "Off-Grid"
+    elif is_no_pv:
+        inv_type_fa = "هیبریدی / پشتیبان (UPS)"
+        inv_type_en = "Hybrid / UPS"
+    else:
+        inv_type_fa = "هیبریدی"
+        inv_type_en = "Hybrid"
 
     inv_kw_str = _fmt_num(proposed_inv_kw, 1)
     pv_kwp_str = _fmt_num(installed_pv_kwp, 1)
@@ -395,7 +410,6 @@ def build_persian_proposal_docx(
 
     doc.add_paragraph().paragraph_format.space_after = Pt(4)
 
-    # Provider Info Box
     prov_tbl = doc.add_table(rows=1, cols=2)
     prov_tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
     prov_tbl.autofit = False
@@ -436,7 +450,6 @@ def build_persian_proposal_docx(
         _set_paragraph_rtl(pr4, True)
         _add_styled_run(pr4, f"مسئول تهیه: {prepared_by.strip()}", font_name=font_name, size_pt=9.0, bold=True, color=TEXT_DARK, rtl=True)
 
-    # LTR contact details on left cell
     pl1 = c_left.paragraphs[0]
     pl1.alignment = WD_ALIGN_PARAGRAPH.LEFT
     pl1.paragraph_format.space_after = Pt(2)
@@ -459,29 +472,39 @@ def build_persian_proposal_docx(
     _add_section_heading(doc, "خلاصه پیشنهاد", font_name)
 
     loc_part = f" در منطقه {project_location}" if project_location.strip() else ""
-    batt_summary_part = (
-        f"با سیستم ذخیره‌ساز {batt_kwh_str} کیلووات ساعت و "
-        if not is_ongrid
-        else "به‌صورت متصل به شبکه (بدون باتری) و "
-    )
-    goal_part = (
-        "هدف سیستم، استفاده از انرژی خورشیدی در ۲۴ ساعت، ایجاد برق پشتیبان برای بارهای منتخب و کاهش وابستگی به شبکه است."
-        if not is_ongrid
-        else "هدف سیستم، تأمین بخش عمده مصرف روزانه از انرژی خورشیدی و کاهش قابل‌توجه وابستگی به شبکه است."
-    )
     excl_summary_part = (
         f" بار {excluded_clean} بنا به درخواست کارفرما در انتخاب ظرفیت این سیستم لحاظ نشده است."
         if has_excluded
         else ""
     )
 
-    _add_body_paragraph(
-        doc,
-        f"برای {project_title}{loc_part}، سیستم پیشنهادی یک سیستم خورشیدی با توان تولید {gen_min_str} الی {gen_max_str} "
-        f"کیلووات ساعت روزانه، {batt_summary_part}توان خروجی {inv_kw_str} کیلووات {phase_fa} می‌باشد. "
-        f"{goal_part}{excl_summary_part}",
-        font_name=font_name,
-    )
+    if is_no_pv:
+        _add_body_paragraph(
+            doc,
+            f"برای {project_title}{loc_part}، سیستم پیشنهادی یک سامانه ذخیره‌سازی و برق پشتیبان (بدون پنل خورشیدی در فاز اول) "
+            f"با ظرفیت باتری {batt_kwh_str} کیلووات ساعت و توان خروجی {inv_kw_str} کیلووات {phase_fa} می‌باشد. "
+            "باتری در زمان وصل بودن برق شهر به‌صورت خودکار شارژ شده و در هنگام قطعی برق، تغذیه بدون وقفه بارهای منتخب را بر عهده می‌گیرد. "
+            f"این سیستم قابلیت افزودن پنل خورشیدی در آینده را نیز دارا می‌باشد.{excl_summary_part}",
+            font_name=font_name,
+        )
+    else:
+        batt_summary_part = (
+            f"با سیستم ذخیره‌ساز {batt_kwh_str} کیلووات ساعت و "
+            if not is_ongrid
+            else "به‌صورت متصل به شبکه (بدون باتری) و "
+        )
+        goal_part = (
+            "هدف سیستم، استفاده از انرژی خورشیدی در ۲۴ ساعت، ایجاد برق پشتیبان برای بارهای منتخب و کاهش وابستگی به شبکه است."
+            if not is_ongrid
+            else "هدف سیستم، تأمین بخش عمده مصرف روزانه از انرژی خورشیدی و کاهش قابل‌توجه وابستگی به شبکه است."
+        )
+        _add_body_paragraph(
+            doc,
+            f"برای {project_title}{loc_part}، سیستم پیشنهادی یک سیستم خورشیدی با توان تولید {gen_min_str} الی {gen_max_str} "
+            f"کیلووات ساعت روزانه، {batt_summary_part}توان خروجی {inv_kw_str} کیلووات {phase_fa} می‌باشد. "
+            f"{goal_part}{excl_summary_part}",
+            font_name=font_name,
+        )
 
     if n_meters > 0:
         _add_body_paragraph(
@@ -502,20 +525,28 @@ def build_persian_proposal_docx(
     else:
         batt_spec_desc = "ظرفیت نامی کل سیستم ذخیره‌ساز انرژی"
 
-    inv_desc = (
-        "قابل استفاده برای مدیریت شبکه، خورشیدی، باتری و بار"
-        if not is_ongrid
-        else "قابل استفاده برای تبدیل توان خورشیدی و همگام‌سازی با شبکه"
-    )
+    if is_no_pv:
+        spec_rows = [
+            ["پنل خورشیدی", "ندارد (فاز اول بدون PV)", "قابل افزودن در آینده روی ورودی‌های MPPT اینورتر"],
+            ["اینورتر", f"{inv_kw_str} kW - {phase_en} {inv_type_en}", "شارژ هوشمند از شبکه، سوئیچ خودکار هنگام قطعی و آماده اتصال به پنل خورشیدی"],
+            ["باتری", batt_spec_val, batt_spec_desc],
+            ["منبع شارژ", "شبکه برق شهر", "شارژ خودکار پس از وصل مجدد برق شهر"],
+        ]
+    else:
+        inv_desc = (
+            "قابل استفاده برای مدیریت شبکه، خورشیدی، باتری و بار"
+            if not is_ongrid
+            else "قابل استفاده برای تبدیل توان خورشیدی و همگام‌سازی با شبکه"
+        )
+        spec_rows = [
+            ["پنل خورشیدی", f"{installed_panels} عدد × {panel_w_str} W", f"ظرفیت کل آرایه: {pv_kwp_str} kWp"],
+            ["اینورتر", f"{inv_kw_str} kW - {phase_en} {inv_type_en}", inv_desc],
+            ["باتری", batt_spec_val, batt_spec_desc],
+            ["کابل Solar", f"{included_solar_cable_m} متر", "کابل مازاد در صورت نیاز با هزینه کارفرما"],
+            ["فروش مازاد به شبکه", "قابل بررسی در آینده", "منوط به قابلیت مدل نهایی، اخذ مجوزها و الزامات قانونی/فنی شبکه"],
+            ["تولید روزانه", f"{gen_min_str} kWh - {gen_max_str} kWh", f"{gen_min_str} الی {gen_max_str} کیلووات ساعت به صورت روزانه"],
+        ]
 
-    spec_rows = [
-        ["پنل خورشیدی", f"{installed_panels} عدد × {panel_w_str} W", f"ظرفیت کل آرایه: {pv_kwp_str} kWp"],
-        ["اینورتر", f"{inv_kw_str} kW - {phase_en} {inv_type_en}", inv_desc],
-        ["باتری", batt_spec_val, batt_spec_desc],
-        ["کابل Solar", f"{included_solar_cable_m} متر", "کابل مازاد در صورت نیاز با هزینه کارفرما"],
-        ["فروش مازاد به شبکه", "قابل بررسی در آینده", "منوط به قابلیت مدل نهایی، اخذ مجوزها و الزامات قانونی/فنی شبکه"],
-        ["تولید روزانه", f"{gen_min_str} kWh - {gen_max_str} kWh", f"{gen_min_str} الی {gen_max_str} کیلووات ساعت به صورت روزانه"],
-    ]
     _add_styled_table(
         doc,
         headers=["مولفه", "مقدار پیشنهادی", "توضیح"],
@@ -528,7 +559,18 @@ def build_persian_proposal_docx(
     # ==================== 3. SYSTEM OPERATING ARCHITECTURE ====================
     _add_section_heading(doc, "معماری عملکرد سیستم", font_name)
 
-    if not is_ongrid:
+    if is_no_pv:
+        arch_text = (
+            f"اینورتر {inv_type_fa} {phase_fa} {inv_kw_str} kW به شبکه برق شهر و بانک باتری {batt_kwh_str} kWh متصل می‌شود. "
+            "خروجی Backup پس از تعیین آرایش تابلوها برای بارهای منتخب پروژه تعریف خواهد شد و در صورت نیاز در آینده، "
+            "پنل خورشیدی مستقیماً به همین اینورتر اضافه می‌گردد."
+        )
+        arch_rows = [
+            ["شبکه برقرار (عادی)", "شبکه برق شهر", "تأمین بارهای ساختمان از شبکه و شارژ خودکار بانک باتری تا سطح کامل"],
+            ["قطع شبکه برق شهر", "بانک باتری", "سوئیچ خودکار و تغذیه بارهای Backup تا سقف توان اینورتر و انرژی قابل استفاده باتری"],
+            ["توسعه آتی (افزودن PV)", "خورشیدی + شبکه + باتری", "امکان نصب پنل خورشیدی بدون نیاز به تعویض اینورتر و باتری"],
+        ]
+    elif not is_ongrid:
         arch_text = (
             f"آرایه خورشیدی {pv_kwp_str} kWp از طریق حفاظت‌های DC به اینورتر {inv_type_fa} {phase_fa} "
             f"{inv_kw_str} kW متصل می‌شود. باتری {batt_kwh_str} kWh نیز به بخش ذخیره‌سازی اینورتر متصل خواهد شد. "
@@ -582,14 +624,16 @@ def build_persian_proposal_docx(
     # ==================== 5. PRE-INSTALLATION REQUIREMENTS ====================
     _add_section_heading(doc, "الزامات اجرایی و کنترل‌های پیش از نصب", font_name)
     req_rows = [
-        ["ضروری", "بازدید محل نصب پنل‌ها و بررسی سایه‌اندازی", "نهایی‌سازی Layout و آرایش پنل‌ها"],
         ["ضروری", f"بررسی تابلوها و {meters_short}", "تعیین معماری اتصال اینورتر و Backup"],
         ["ضروری", "تفکیک بارهای ضروری و غیرضروری", "مدیریت بار و جلوگیری از اضافه‌بار اینورتر"],
         ["ضروری", "کنترل جریان راه‌اندازی پمپ‌ها و بارهای موتوری", "تأیید توان لحظه‌ای و Surge سیستم"],
         ["ضروری", "تعیین محل اینورتر و باتری با تهویه و دسترسی مناسب", "ایمنی و بهره‌برداری صحیح"],
         ["ضروری", "کنترل مسیر و طول واقعی کابل AC/DC", "تأیید کابل‌کشی و هزینه اقلام اضافه"],
-        ["ضروری", "کنترل سازه و محل پایه‌های پنل", "تعیین زیرسازی و بتن‌ریزی موردنیاز"],
     ]
+    if not is_no_pv:
+        req_rows.insert(0, ["ضروری", "بازدید محل نصب پنل‌ها و بررسی سایه‌اندازی", "نهایی‌سازی Layout و آرایش پنل‌ها"])
+        req_rows.append(["ضروری", "کنترل سازه و محل پایه‌های پنل", "تعیین زیرسازی و بتن‌ریزی موردنیاز"])
+
     _add_styled_table(
         doc,
         headers=["اولویت", "کنترل موردنیاز", "کاربرد"],
@@ -599,30 +643,39 @@ def build_persian_proposal_docx(
         rtl=True,
     )
 
-    # ==================== 6. SOLAR CABLE & CIVIL WORKS ====================
-    _add_section_heading(doc, "کابل خورشیدی و زیرسازی", font_name)
-    _add_body_paragraph(
-        doc,
-        f"در دامنه فعلی سیستم {included_solar_cable_m} متر کابل Solar در نظر گرفته شده است. در صورتی که پس از تعیین محل دقیق پنل‌ها، "
-        f"اینورتر و مسیر کابل‌کشی، طول کابل موردنیاز بیش از {included_solar_cable_m} متر باشد، هزینه کابل مازاد بر عهده کارفرما خواهد بود.",
-        font_name=font_name,
-    )
-    _add_body_paragraph(
-        doc,
-        "مصالح موردنیاز برای بتن‌ریزی و زیرسازی پایه‌های پنل، از جمله سیمان، ماسه، شن و سایر مصالح ساختمانی موردنیاز، "
-        "توسط کارفرما تأمین خواهد شد. ابعاد و محل پایه‌ها پس از نهایی شدن Layout سازه تعیین می‌شود.",
-        font_name=font_name,
-    )
+    # ==================== 6. SOLAR CABLE & CIVIL WORKS (Only if PV) ====================
+    if not is_no_pv:
+        _add_section_heading(doc, "کابل خورشیدی و زیرسازی", font_name)
+        _add_body_paragraph(
+            doc,
+            f"در دامنه فعلی سیستم {included_solar_cable_m} متر کابل Solar در نظر گرفته شده است. در صورتی که پس از تعیین محل دقیق پنل‌ها، "
+            f"اینورتر و مسیر کابل‌کشی، طول کابل موردنیاز بیش از {included_solar_cable_m} متر باشد، هزینه کابل مازاد بر عهده کارفرما خواهد بود.",
+            font_name=font_name,
+        )
+        _add_body_paragraph(
+            doc,
+            "مصالح موردنیاز برای بتن‌ریزی و زیرسازی پایه‌های پنل، از جمله سیمان، ماسه، شن و سایر مصالح ساختمانی موردنیاز، "
+            "توسط کارفرما تأمین خواهد شد. ابعاد و محل پایه‌ها پس از نهایی شدن Layout سازه تعیین می‌شود.",
+            font_name=font_name,
+        )
 
-    # ==================== 7. EXPANDABILITY & GRID EXPORT ====================
-    _add_section_heading(doc, "قابلیت توسعه و فروش برق به شبکه", font_name)
-    _add_body_paragraph(
-        doc,
-        f"اینورتر پیشنهادی از نوع {inv_type_en} است. در صورت پشتیبانی مدل نهایی اینورتر از تزریق به شبکه و فراهم بودن الزامات اتصال، "
-        "امکان بررسی فروش یا تزریق انرژی مازاد در آینده وجود دارد. فعال‌سازی این قابلیت منوط به اخذ مجوزهای لازم از مراجع ذی‌ربط و رعایت "
-        "ضوابط فنی و قانونی شبکه برق است و در وضعیت فعلی به‌عنوان تعهد فروش برق تلقی نمی‌شود.",
-        font_name=font_name,
-    )
+    # ==================== 7. EXPANDABILITY ====================
+    _add_section_heading(doc, "قابلیت توسعه سیستم", font_name)
+    if is_no_pv:
+        _add_body_paragraph(
+            doc,
+            "اینورتر پیشنهادی از نوع هیبریدی بوده و دارای ورودی‌های MPPT برای اتصال مستقیم پنل خورشیدی است. "
+            "کارفرما می‌تواند در آینده بدون تعویض اینورتر و بانک باتری، آرایه خورشیدی را به سیستم اضافه نماید.",
+            font_name=font_name,
+        )
+    else:
+        _add_body_paragraph(
+            doc,
+            f"اینورتر پیشنهادی از نوع {inv_type_en} است. در صورت پشتیبانی مدل نهایی اینورتر از تزریق به شبکه و فراهم بودن الزامات اتصال، "
+            "امکان بررسی فروش یا تزریق انرژی مازاد در آینده وجود دارد. فعال‌سازی این قابلیت منوط به اخذ مجوزهای لازم از مراجع ذی‌ربط و رعایت "
+            "ضوابط فنی و قانونی شبکه برق است و در وضعیت فعلی به‌عنوان تعهد فروش برق تلقی نمی‌شود.",
+            font_name=font_name,
+        )
 
     # ==================== 8. LIMITATIONS & EXCLUSIONS ====================
     _add_section_heading(doc, "محدودیت‌ها و موارد خارج از دامنه فعلی", font_name)
@@ -632,11 +685,15 @@ def build_persian_proposal_docx(
             f"بار {excluded_clean}",
             "بنا به درخواست کارفرما در سایزینگ و انتخاب ظرفیت این سیستم لحاظ نشده است",
         ])
-    lim_rows.extend([
-        [f"کابل Solar بیش از {included_solar_cable_m} متر", "هزینه مقدار مازاد بر عهده کارفرما است"],
-        ["سیمان، ماسه، شن و مصالح بتن‌ریزی پایه‌ها", "تأمین توسط کارفرما"],
-        ["تغییرات احتمالی تابلوها و آرایش کنتورها", "پس از بازدید مشخص و در صورت ایجاد هزینه اضافی جداگانه تعیین می‌شود"],
-        ["مجوز فروش/تزریق برق به شبکه", "منوط به اخذ مجوز؛ هزینه و فرآیند آن در دامنه فعلی تعیین نشده است"],
+    if not is_no_pv:
+        lim_rows.extend([
+            [f"کابل Solar بیش از {included_solar_cable_m} متر", "هزینه مقدار مازاد بر عهده کارفرما است"],
+            ["سیمان، ماسه، شن و مصالح بتن‌ریزی پایه‌ها", "تأمین توسط کارفرما"],
+            ["مجوز فروش/تزریق برق به شبکه", "منوط به اخذ مجوز؛ هزینه و فرآیند آن در دامنه فعلی تعیین نشده است"],
+        ])
+    lim_rows.append([
+        "تغییرات احتمالی تابلوها و آرایش کنتورها",
+        "پس از بازدید مشخص و در صورت ایجاد هزینه اضافی جداگانه تعیین می‌شود",
     ])
     _add_styled_table(
         doc,
@@ -649,17 +706,27 @@ def build_persian_proposal_docx(
 
     # ==================== 9. TECHNICAL SUMMARY ====================
     _add_section_heading(doc, "جمع‌بندی فنی", font_name)
-    batt_end_part = f" + باتری {batt_kwh_str} kWh" if not is_ongrid else ""
     excl_end_part = f" {excluded_clean} خارج از سایزینگ است و" if has_excluded else ""
-    _add_body_paragraph(
-        doc,
-        f"پیشنهاد این مرحله: {installed_panels} پنل {panel_w_str}W با ظرفیت {pv_kwp_str} kWp + "
-        f"اینورتر {inv_type_fa} {phase_fa} {inv_kw_str} kW{batt_end_part} + با توانایی تولید روزانه "
-        f"{gen_min_str} الی {gen_max_str} کیلووات ساعت.{excl_end_part} نحوه اتصال سیستم به {meters_short} "
-        "پس از بررسی اجرایی در محل نهایی خواهد شد.",
-        font_name=font_name,
-        bold=True,
-    )
+    if is_no_pv:
+        _add_body_paragraph(
+            doc,
+            f"پیشنهاد این مرحله: اینورتر {inv_type_fa} {phase_fa} {inv_kw_str} kW + باتری {batt_kwh_str} kWh "
+            f"(بدون پنل خورشیدی، با قابلیت افزودن پنل در آینده).{excl_end_part} نحوه اتصال سیستم به {meters_short} "
+            "پس از بررسی اجرایی در محل نهایی خواهد شد.",
+            font_name=font_name,
+            bold=True,
+        )
+    else:
+        batt_end_part = f" + باتری {batt_kwh_str} kWh" if not is_ongrid else ""
+        _add_body_paragraph(
+            doc,
+            f"پیشنهاد این مرحله: {installed_panels} پنل {panel_w_str}W با ظرفیت {pv_kwp_str} kWp + "
+            f"اینورتر {inv_type_fa} {phase_fa} {inv_kw_str} kW{batt_end_part} + با توانایی تولید روزانه "
+            f"{gen_min_str} الی {gen_max_str} کیلووات ساعت.{excl_end_part} نحوه اتصال سیستم به {meters_short} "
+            "پس از بررسی اجرایی در محل نهایی خواهد شد.",
+            font_name=font_name,
+            bold=True,
+        )
 
     # ==================== OPTIONAL ENGINEERING APPENDIX ====================
     if include_appendix:
@@ -684,10 +751,11 @@ def build_persian_proposal_docx(
             )
             doc.add_paragraph().paragraph_format.space_after = Pt(4)
 
-        _append_df("۱. چیدمان استرینگ‌ها و ورودی‌های MPPT", mppt_df)
-        _append_df("۲. خلاصه تراز بار کنتورها و فازها", meter_summary_df)
-        _append_df("۳. سایزینگ کابل‌های DC و AC", cable_df)
-        _append_df("۴. تجهیزات حفاظتی (فیوز، برق‌گیر SPD، کلید و محافظ جان)", prot_df)
+        if not is_no_pv:
+            _append_df("۱. چیدمان استرینگ‌ها و ورودی‌های MPPT", mppt_df)
+        _append_df("خلاصه تراز بار کنتورها و فازها", meter_summary_df)
+        _append_df("سایزینگ کابل‌های DC و AC", cable_df)
+        _append_df("تجهیزات حفاظتی (فیوز، برق‌گیر SPD، کلید و محافظ جان)", prot_df)
 
     buf = BytesIO()
     doc.save(buf)

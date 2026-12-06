@@ -33,6 +33,14 @@ DC_BATT_BREAKER_RATINGS = [32, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400
 RCD_RATINGS = [25, 40, 63, 80, 100, 125, 160, 200, 250]
 STANDARD_INVERTER_KW = [3, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60, 80, 100]
 
+USAGE_WINDOWS = [
+    "Day Only (PV)",
+    "Mixed (Day + Evening)",
+    "Evening (18-24)",
+    "Overnight (18-06)",
+    "24h Base (Day + Night)",
+]
+
 
 def load_catalog_data(json_path: Path) -> dict:
     with json_path.open("r", encoding="utf-8") as f:
@@ -58,6 +66,185 @@ def get_default_meters_for_template(template_key: str) -> pd.DataFrame:
             {"Meter": "Meter 1 (Main)", "Phase": "1P", "Amps": 32, "ATS": True},
         ])
     return get_default_meters()
+
+
+def infer_default_usage_window(appliance_name: str, hours_per_day: float = 0.0) -> str:
+    s = str(appliance_name).lower()
+    if any(k in s for k in ("refrigerat", "fridge", "freezer", "cctv", "modem", "router", "server")):
+        return "24h Base (Day + Night)"
+    if any(k in s for k in ("outdoor", "landscape", "yard", "garden light", "security")):
+        return "Overnight (18-06)"
+    if any(k in s for k in ("pool", "laundry", "washing", "dishwasher", "iron")):
+        return "Day Only (PV)"
+    if any(k in s for k in ("light", "media", "tv", "leisure", "room", "study")):
+        return "Evening (18-24)"
+    if hours_per_day >= 12.0:
+        return "24h Base (Day + Night)"
+    return "Mixed (Day + Evening)"
+
+
+def _single_night_split_hours(daily_h: float, window: str, night_duration_h: float) -> tuple[float, float, float]:
+    """Return (day_h, evening_h, late_night_h) for a single-day cycle with night_duration_h <= 12h."""
+    d_h = max(0.0, min(24.0, float(daily_h)))
+    n_cap = max(0.0, min(12.0, float(night_duration_h)))
+    eve_cap = min(6.0, n_cap)
+
+    if window == "Day Only (PV)":
+        eve_h = 0.0
+        late_h = 0.0
+    elif window == "Mixed (Day + Evening)":
+        eve_h = min(d_h * 0.5, eve_cap)
+        late_h = 0.0
+    elif window == "Evening (18-24)":
+        eve_h = min(d_h, eve_cap)
+        late_h = 0.0
+    elif window == "Overnight (18-06)":
+        night_h = min(d_h, n_cap)
+        eve_h = min(night_h, eve_cap)
+        late_h = max(0.0, night_h - eve_h)
+    elif window == "24h Base (Day + Night)":
+        night_h = d_h * (n_cap / 24.0)
+        eve_h = night_h * (eve_cap / n_cap) if n_cap > 0 else 0.0
+        late_h = max(0.0, night_h - eve_h)
+    else:
+        eve_h = min(d_h * 0.5, eve_cap)
+        late_h = 0.0
+
+    day_h = max(0.0, d_h - (eve_h + late_h))
+    return day_h, eve_h, late_h
+
+
+def calc_load_energy_split(
+    active_df: pd.DataFrame,
+    storage_hours: float,
+    system_mode: str,
+    cloud_buffer_pct: float = 15.0,
+) -> dict:
+    """
+    Split daily load energy into Daytime (PV), Evening (18-24), Late Night (00-06),
+    Multi-Day Autonomy extra energy, and Daytime Cloud/Shade Buffer.
+    """
+    is_no_pv = system_mode == "Backup Only / UPS (No PV)"
+    is_off_grid = system_mode == "Off-Grid (All Loads)"
+    is_on_grid = system_mode == "On-Grid (No Battery)"
+
+    total_day_kwh = 0.0
+    total_evening_kwh = 0.0
+    total_late_night_kwh = 0.0
+
+    backed_day_kwh = 0.0
+    backed_evening_kwh = 0.0
+    backed_late_night_kwh = 0.0
+    backed_extra_autonomy_kwh = 0.0
+    backed_single_night_kwh = 0.0
+    backed_total_battery_kwh = 0.0
+
+    if active_df is None or active_df.empty:
+        return {
+            "total_day_kwh": 0.0,
+            "total_evening_kwh": 0.0,
+            "total_late_night_kwh": 0.0,
+            "backed_day_kwh": 0.0,
+            "backed_evening_kwh": 0.0,
+            "backed_late_night_kwh": 0.0,
+            "backed_extra_autonomy_kwh": 0.0,
+            "backed_single_night_kwh": 0.0,
+            "cloud_buffer_kwh": 0.0,
+            "backup_required_kwh_raw": 0.0,
+        }
+
+    s_hours = max(0.0, float(storage_hours))
+
+    for _, row in active_df.iterrows():
+        qty = float(row.get("Qty", 1.0))
+        power_kw = (qty * float(row.get("Power (W)", 0.0))) / 1000.0
+        if power_kw <= 0:
+            continue
+
+        daily_h = max(0.0, min(24.0, float(row.get("Hours/Day", 0.0))))
+        cap_h = max(0.0, float(row.get("Backup Max Hours", 0.0)))
+        window = str(row.get("Usage Window", "Mixed (Day + Evening)"))
+        if window not in USAGE_WINDOWS:
+            window = infer_default_usage_window(str(row.get("Appliance", "")), daily_h)
+        is_crit = bool(row.get("Critical", True))
+        is_backed = (not is_on_grid) and (is_off_grid or is_crit)
+
+        # Standard 1-day (12h night) split for daily energy & PV recharge accounting
+        day_h_std, eve_h_std, late_h_std = _single_night_split_hours(daily_h, window, 12.0)
+        total_day_kwh += power_kw * day_h_std
+        total_evening_kwh += power_kw * eve_h_std
+        total_late_night_kwh += power_kw * late_h_std
+
+        if not is_backed:
+            continue
+
+        backed_day_kwh += power_kw * day_h_std
+        backed_single_night_kwh += power_kw * (eve_h_std + late_h_std)
+
+        if is_no_pv:
+            # UPS / No-PV mode: no daytime solar offset; battery covers outage duration directly
+            outage_h = min(cap_h, s_hours) if cap_h > 0 else min(daily_h, s_hours)
+            eve_h = min(outage_h, min(6.0, s_hours))
+            late_h = max(0.0, outage_h - eve_h)
+            backed_evening_kwh += power_kw * eve_h
+            backed_late_night_kwh += power_kw * late_h
+            backed_total_battery_kwh += power_kw * outage_h
+        elif cap_h > 0:
+            # Explicit user override for per-load backup hours
+            eff_h = min(cap_h, s_hours)
+            eve_h = min(eff_h, min(6.0, s_hours))
+            late_h = max(0.0, eff_h - eve_h)
+            backed_evening_kwh += power_kw * eve_h
+            backed_late_night_kwh += power_kw * late_h
+            backed_total_battery_kwh += power_kw * eff_h
+        elif s_hours <= 12.0:
+            # Standard night backup (up to 12h) using Usage Window
+            _, eve_h, late_h = _single_night_split_hours(daily_h, window, s_hours)
+            backed_evening_kwh += power_kw * eve_h
+            backed_late_night_kwh += power_kw * late_h
+            backed_total_battery_kwh += power_kw * (eve_h + late_h)
+        else:
+            # Multi-day / >12h autonomy: full 24h days + smooth remainder across night/day
+            full_days = int(s_hours // 24.0)
+            rem_h = s_hours % 24.0
+            night_12_h = eve_h_std + late_h_std
+            day_12_h = max(0.0, daily_h - night_12_h)
+
+            if rem_h <= 12.0:
+                _, rem_eve, rem_late = _single_night_split_hours(daily_h, window, rem_h)
+                rem_total = rem_eve + rem_late
+            else:
+                rem_total = night_12_h + ((rem_h - 12.0) / 12.0) * day_12_h
+
+            total_batt_h = full_days * daily_h + rem_total
+            extra_h = max(0.0, total_batt_h - night_12_h)
+
+            backed_evening_kwh += power_kw * eve_h_std
+            backed_late_night_kwh += power_kw * late_h_std
+            backed_extra_autonomy_kwh += power_kw * extra_h
+            backed_total_battery_kwh += power_kw * total_batt_h
+
+    # Cloud / shade buffer applies only to PV-assisted daytime portion not already covered by >12h autonomy
+    if is_no_pv or is_on_grid or cloud_buffer_pct <= 0:
+        cloud_buffer_kwh = 0.0
+    else:
+        uncovered_day_kwh = max(0.0, backed_day_kwh - backed_extra_autonomy_kwh)
+        cloud_buffer_kwh = uncovered_day_kwh * (float(cloud_buffer_pct) / 100.0)
+
+    backup_required_kwh_raw = backed_total_battery_kwh + cloud_buffer_kwh
+
+    return {
+        "total_day_kwh": total_day_kwh,
+        "total_evening_kwh": total_evening_kwh,
+        "total_late_night_kwh": total_late_night_kwh,
+        "backed_day_kwh": backed_day_kwh,
+        "backed_evening_kwh": backed_evening_kwh,
+        "backed_late_night_kwh": backed_late_night_kwh,
+        "backed_extra_autonomy_kwh": backed_extra_autonomy_kwh,
+        "backed_single_night_kwh": backed_single_night_kwh,
+        "cloud_buffer_kwh": cloud_buffer_kwh,
+        "backup_required_kwh_raw": backup_required_kwh_raw,
+    }
 
 
 def phase_max_kw(amps: float, pf: float, v_ln: float = 230.0) -> float:
@@ -123,7 +310,6 @@ def match_auto_inverter_mppt(
         chosen["_matched_label"] = f"Auto-matched to {chosen['name']} MPPT limits"
         return chosen
 
-    # Scale cleanly above the largest catalog preset
     if proposed_inv_kw <= 12.0:
         num_mppts, imp_max, isc_max = 2, 26.0, 40.0
     elif proposed_inv_kw <= 25.0:
@@ -585,7 +771,7 @@ def suggest_stringing(
     mppt_isc_max: float,
 ):
     if req_panels <= 0 or n_max <= 0 or num_mppts <= 0 or max_str_per_mppt <= 0:
-        return 1, max(1, req_panels), False
+        return 0, 0, True
 
     if n_min > n_max:
         return 1, max(1, n_max), False
@@ -728,7 +914,7 @@ def calc_cables_and_protection(
     active_mppts = min(total_strings, num_mppts) if installed_panels > 0 else 0
     max_str_on_one_mppt = math.ceil(total_strings / num_mppts) if (installed_panels > 0 and num_mppts > 0) else 0
 
-    if installed_panels > 0 and panels_per_string > 0:
+    if installed_panels > 0 and panels_per_string > 0 and total_strings > 0:
         str_voc_cold = panels_per_string * v_bounds["voc_cold"]
         str_vmp_hot = panels_per_string * v_bounds["vmp_hot"]
         gpv_fuse_a = pick_standard_rating(1.56 * panel_isc, GPV_FUSE_RATINGS)
@@ -885,7 +1071,7 @@ def calc_cables_and_protection(
         })
 
         breaker_kind = "MCB (Curve C)" if ac_mcb_a <= 63 else "MCCB"
-        mcb_count = 2 if system_mode == "Hybrid (Backup Critical Loads)" else 1
+        mcb_count = 2 if system_mode in ("Hybrid (Backup Critical Loads)", "Backup Only / UPS (No PV)") else 1
         prot_rows.append({
             "Device": f"AC {breaker_kind}",
             "Location": "AC Distribution / Inverter Output",
@@ -899,7 +1085,7 @@ def calc_cables_and_protection(
             "Location": "Grid / Inverter AC Side",
             "Specification": f"{rcd_spec_a} A / 100-300 mA / Type A ({poles_str})",
             "Qty": "1 pc",
-            "Notes": "Higher sensitivity avoids PV leakage nuisance trips (Type B if no internal 6mA RCMU)",
+            "Notes": "Higher sensitivity avoids nuisance trips (Type B if no internal 6mA RCMU)",
         })
 
         prot_rows.append({
