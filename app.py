@@ -5,6 +5,14 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
+from cloud_storage import (
+    delete_project,
+    is_cloud_configured,
+    list_projects,
+    load_project,
+    save_project,
+    test_connection,
+)
 from engine import (
     USAGE_WINDOWS,
     balance_loads,
@@ -40,6 +48,11 @@ SYSTEM_MODES = [
     "On-Grid (No Battery)",
 ]
 
+BATT_SIZING_MODES = [
+    "Auto Max (Energy + C-Rate + Inv. Ratio)",
+    "Direct Inverter Ratio Package (1x / 1.5x / 2x / 3x)",
+]
+
 INV_RATIO_PROFILES = {
     "1x Inverter (Emergency)": 1.0,
     "1.5x Inverter (Cautious)": 1.5,
@@ -47,6 +60,8 @@ INV_RATIO_PROFILES = {
     "3x Inverter (Heavy User)": 3.0,
     "Energy & C-Rate Only (No Inv. Lock)": 0.0,
 }
+
+VOLT_OPTIONS = [24.0, 48.0, 51.2, 200.0, 400.0]
 
 LOAD_COLUMNS = [
     "Select",
@@ -144,18 +159,56 @@ def _prepare_loads_df(df: pd.DataFrame) -> pd.DataFrame:
     return out[LOAD_COLUMNS].reset_index(drop=True)
 
 
+def _prepare_meters_df(df: pd.DataFrame) -> pd.DataFrame:
+    if df is None or df.empty:
+        return pd.DataFrame([
+            {"Meter": "Meter 1 (Main)", "Phase": "1P", "Amps": 32.0, "ATS": True},
+        ])
+    out = df.copy()
+    if "Meter" not in out.columns:
+        out["Meter"] = "Meter 1 (Main)"
+    out["Meter"] = out["Meter"].fillna("").astype(str).str.strip()
+    out = out[out["Meter"] != ""].copy()
+    if out.empty:
+        return pd.DataFrame([
+            {"Meter": "Meter 1 (Main)", "Phase": "1P", "Amps": 32.0, "ATS": True},
+        ])
+    if "Phase" not in out.columns:
+        out["Phase"] = "1P"
+    out["Phase"] = out["Phase"].fillna("1P").astype(str)
+    if "Amps" not in out.columns:
+        out["Amps"] = 32.0
+    out["Amps"] = out["Amps"].fillna(25.0).astype(float)
+    if "ATS" not in out.columns:
+        out["ATS"] = True
+    out["ATS"] = out["ATS"].fillna(False).astype(bool)
+    return out[["Meter", "Phase", "Amps", "ATS"]].reset_index(drop=True)
+
+
 def _meters_for_template(tpl_key: str) -> pd.DataFrame:
     df = get_default_meters_for_template(tpl_key)
-    if df is not None and not df.empty:
-        return df.copy().reset_index(drop=True)
-    return pd.DataFrame([
-        {"Meter": "Meter 1 (Main)", "Phase": "1P", "Amps": 32, "ATS": True},
-    ])
+    return _prepare_meters_df(df)
 
 
 def _fingerprint(payload: dict) -> str:
     raw = json.dumps(payload, sort_keys=True, default=str).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()[:16]
+
+
+def _clamp_float(val, low: float, high: float, default: float) -> float:
+    try:
+        x = float(val)
+    except Exception:
+        return default
+    return max(low, min(high, x))
+
+
+def _clamp_int(val, low: int, high: int, default: int) -> int:
+    try:
+        x = int(round(float(val)))
+    except Exception:
+        return default
+    return max(low, min(high, x))
 
 
 BASE_DIR = Path(__file__).parent
@@ -174,6 +227,10 @@ battery_presets = catalog.get("batteries", [])
 panel_map = {p["name"]: p for p in panel_presets}
 inv_map = {i["name"]: i for i in inverter_presets}
 batt_map = {b["name"]: b for b in battery_presets}
+
+panel_names = list(panel_map.keys())
+inv_names = list(inv_map.keys())
+batt_names = list(batt_map.keys())
 
 tpl_keys = list(building_templates.keys()) if building_templates else ["standard_house", "villa"]
 if "standard_house" in tpl_keys and tpl_keys[0] != "standard_house":
@@ -204,6 +261,185 @@ if "loads_editor_ver" not in st.session_state:
     st.session_state["loads_editor_ver"] = 0
 if "meters_editor_ver" not in st.session_state:
     st.session_state["meters_editor_ver"] = 0
+if "active_project_name" not in st.session_state:
+    st.session_state["active_project_name"] = ""
+
+
+def _apply_project_payload(payload: dict, project_name: str = "") -> None:
+    """Restore a complete saved project into session_state BEFORE any widgets are rendered."""
+    if not isinstance(payload, dict):
+        return
+
+    tpl_saved = str(payload.get("selected_tpl_key", initial_tpl_key))
+    if tpl_saved in tpl_keys:
+        st.session_state["selected_tpl_key"] = tpl_saved
+
+    saved_loads = payload.get("loads", [])
+    saved_meters = payload.get("meters", [])
+    loads_restored = _prepare_loads_df(pd.DataFrame(saved_loads)) if saved_loads else default_appliances_df.copy()
+    meters_restored = _prepare_meters_df(pd.DataFrame(saved_meters)) if saved_meters else _meters_for_template(st.session_state["selected_tpl_key"])
+
+    st.session_state["loads_base_df"] = loads_restored
+    st.session_state["meters_base_df"] = meters_restored
+    st.session_state["loads_editor_ver"] = int(st.session_state.get("loads_editor_ver", 0)) + 1
+    st.session_state["meters_editor_ver"] = int(st.session_state.get("meters_editor_ver", 0)) + 1
+
+    sb = payload.get("sidebar", {}) if isinstance(payload.get("sidebar"), dict) else {}
+
+    sys_mode = str(sb.get("system_mode", SYSTEM_MODES[0]))
+    if sys_mode in SYSTEM_MODES:
+        st.session_state["w_system_mode"] = sys_mode
+    is_ups = sys_mode == "Backup Only / UPS (No PV)"
+
+    if "storage_hours" in sb:
+        sh_val = _clamp_float(sb["storage_hours"], 1.0, 72.0, 6.0 if is_ups else 12.0)
+        st.session_state[f"storage_hours_input_{'ups' if is_ups else 'pv'}"] = sh_val
+    if "cloud_buffer_pct" in sb:
+        st.session_state["cloud_buffer_pct_input"] = _clamp_float(sb["cloud_buffer_pct"], 0.0, 50.0, 15.0)
+    if sb.get("batt_sizing_mode") in BATT_SIZING_MODES:
+        st.session_state["w_batt_sizing_mode"] = sb["batt_sizing_mode"]
+    if sb.get("inv_ratio_profile") in INV_RATIO_PROFILES:
+        st.session_state["w_inv_ratio_profile"] = sb["inv_ratio_profile"]
+
+    b_name = str(sb.get("batt_preset_name", batt_names[0] if batt_names else ""))
+    if b_name in batt_map:
+        st.session_state["w_batt_preset_name"] = b_name
+        if "batt_voltage" in sb:
+            bv = float(sb["batt_voltage"])
+            st.session_state[f"batt_v_{b_name}"] = bv if bv in VOLT_OPTIONS else 51.2
+        if "max_c_rate" in sb:
+            st.session_state[f"batt_c_{b_name}"] = _clamp_float(sb["max_c_rate"], 0.2, 2.0, 0.5)
+    if "batt_len_m" in sb:
+        st.session_state["w_batt_len_m"] = _clamp_float(sb["batt_len_m"], 0.5, 200.0, 3.0)
+
+    p_name = str(sb.get("panel_preset_name", panel_names[0] if panel_names else ""))
+    if p_name in panel_map:
+        st.session_state["w_panel_preset_name"] = p_name
+        if "panel_watt" in sb:
+            st.session_state[f"p_watt_{p_name}"] = _clamp_float(sb["panel_watt"], 100.0, 2000.0, 580.0)
+        if "panel_length_m" in sb:
+            st.session_state[f"p_len_{p_name}"] = _clamp_float(sb["panel_length_m"], 0.5, 5.0, 2.278)
+        if "panel_width_m" in sb:
+            st.session_state[f"p_wid_{p_name}"] = _clamp_float(sb["panel_width_m"], 0.5, 5.0, 1.134)
+    if "t_amb_min" in sb:
+        st.session_state["w_t_amb_min"] = _clamp_float(sb["t_amb_min"], -40.0, 25.0, -5.0)
+    if "t_amb_max" in sb:
+        st.session_state["w_t_amb_max"] = _clamp_float(sb["t_amb_max"], 15.0, 60.0, 45.0)
+
+    i_name = str(sb.get("inv_preset_name", inv_names[0] if inv_names else ""))
+    if i_name in inv_map:
+        st.session_state["w_inv_preset_name"] = i_name
+        if "selected_3p_inv_kw" in sb:
+            st.session_state[f"inv_kw_{i_name}"] = _clamp_float(sb["selected_3p_inv_kw"], 0.0, 500.0, 0.0)
+        if "inv_surge_factor" in sb:
+            st.session_state[f"inv_surge_{i_name}"] = _clamp_float(sb["inv_surge_factor"], 1.1, 2.5, 1.5)
+        if "max_dc_ac_ratio" in sb:
+            st.session_state[f"inv_dcac_{i_name}"] = _clamp_float(sb["max_dc_ac_ratio"], 1.0, 1.6, 1.25)
+    if "check_all_active_peak" in sb:
+        st.session_state["w_check_all_active_peak"] = bool(sb["check_all_active_peak"])
+
+    if "dc_len_m" in sb:
+        st.session_state["w_dc_len_m"] = _clamp_float(sb["dc_len_m"], 1.0, 500.0, 20.0)
+    if "ac_len_m" in sb:
+        st.session_state["w_ac_len_m"] = _clamp_float(sb["ac_len_m"], 1.0, 500.0, 15.0)
+    if "psh" in sb:
+        st.session_state["w_psh"] = _clamp_float(sb["psh"], 2.0, 8.0, 5.0)
+    if "diversity" in sb:
+        st.session_state["w_diversity"] = _clamp_float(sb["diversity"], 0.30, 1.00, 0.75)
+    if "pf" in sb:
+        st.session_state["w_pf"] = _clamp_float(sb["pf"], 0.75, 1.00, 0.90)
+    if "inv_eff" in sb:
+        st.session_state["w_inv_eff"] = _clamp_float(sb["inv_eff"], 0.80, 0.99, 0.94)
+    if "safety_margin" in sb:
+        st.session_state["w_safety_margin"] = _clamp_float(sb["safety_margin"], 1.00, 1.50, 1.15)
+
+    sc = payload.get("scenario", {}) if isinstance(payload.get("scenario"), dict) else {}
+    if "vfd_surge_cap" in sc:
+        st.session_state["scen_vfd_surge_cap"] = _clamp_float(sc["vfd_surge_cap"], 1.1, 2.5, 1.5)
+    if "include_ups" in sc:
+        st.session_state["scen_include_ups"] = bool(sc["include_ups"])
+    if "ups_hours" in sc:
+        st.session_state["scen_ups_hours"] = _clamp_float(sc["ups_hours"], 1.0, 48.0, 6.0)
+    if "heavy_loads" in sc and isinstance(sc["heavy_loads"], list):
+        valid_names = set(loads_restored["Appliance"].astype(str).str.strip().tolist())
+        restored_heavy = [str(x).strip() for x in sc["heavy_loads"] if str(x).strip() in valid_names]
+        st.session_state[f"scen_heavy_{st.session_state['selected_tpl_key']}_{st.session_state['loads_editor_ver']}"] = restored_heavy
+
+    pr_meta = payload.get("proposal", {}) if isinstance(payload.get("proposal"), dict) else {}
+    for k_src, k_state in [
+        ("client_name", "w_prop_client_name"),
+        ("project_title", "w_prop_project_title"),
+        ("location", "w_prop_location"),
+        ("contact", "w_prop_contact"),
+        ("number", "w_prop_number"),
+        ("date", "w_prop_date"),
+        ("excluded_fa", "w_prop_excluded_fa"),
+        ("prepared_by", "w_prepared_by"),
+    ]:
+        if k_src in pr_meta:
+            st.session_state[k_state] = str(pr_meta[k_src] or "")
+    if "included_solar_cable_m" in pr_meta:
+        st.session_state["w_included_solar_cable_m"] = _clamp_int(pr_meta["included_solar_cable_m"], 0, 500, 50)
+    if "gen_range_pct" in pr_meta:
+        st.session_state["w_gen_range_pct"] = _clamp_int(pr_meta["gen_range_pct"], 0, 25, 6)
+    if "include_appendix" in pr_meta:
+        st.session_state["w_include_appendix"] = bool(pr_meta["include_appendix"])
+
+    if project_name:
+        st.session_state["active_project_name"] = project_name
+        st.session_state["cloud_project_name_input"] = project_name
+
+    # Clear previously generated export files so fresh exports are generated for the loaded project
+    for stale_key in ("docx_bytes", "docx_fp", "excel_bytes", "excel_fp"):
+        st.session_state.pop(stale_key, None)
+
+
+# Apply any pending project load BEFORE instantiating widgets
+if "pending_load_payload" in st.session_state:
+    _pending_data = st.session_state.pop("pending_load_payload")
+    _pending_name = str(st.session_state.pop("pending_load_name", ""))
+    _apply_project_payload(_pending_data, _pending_name)
+    st.session_state["cloud_status_notice"] = f"Loaded project '{_pending_name}' successfully."
+
+
+# Initialize stable sidebar / proposal defaults once in session_state (prevents Streamlit default-value warnings)
+_DEFAULT_WIDGET_STATE = {
+    "w_system_mode": SYSTEM_MODES[0],
+    "w_batt_sizing_mode": BATT_SIZING_MODES[0],
+    "w_inv_ratio_profile": "2x Inverter (Standard)",
+    "w_batt_preset_name": batt_names[0] if batt_names else "",
+    "w_batt_len_m": 3.0,
+    "w_panel_preset_name": panel_names[0] if panel_names else "",
+    "w_t_amb_min": -5.0,
+    "w_t_amb_max": 45.0,
+    "w_inv_preset_name": inv_names[0] if inv_names else "",
+    "w_check_all_active_peak": True,
+    "w_dc_len_m": 20.0,
+    "w_ac_len_m": 15.0,
+    "w_psh": 5.0,
+    "w_diversity": 0.75,
+    "w_pf": 0.90,
+    "w_inv_eff": 0.94,
+    "w_safety_margin": 1.15,
+    "cloud_buffer_pct_input": 15.0,
+    "scen_vfd_surge_cap": 1.5,
+    "scen_include_ups": True,
+    "scen_ups_hours": 6.0,
+    "w_prop_client_name": "",
+    "w_prop_project_title": "",
+    "w_prop_location": "",
+    "w_prop_contact": "",
+    "w_prop_number": "",
+    "w_prop_date": "1405/09/14",
+    "w_prop_excluded_fa": "Central Chiller",
+    "w_included_solar_cable_m": 50,
+    "w_gen_range_pct": 6,
+    "w_prepared_by": "",
+    "w_include_appendix": False,
+}
+for _wk, _wv in _DEFAULT_WIDGET_STATE.items():
+    if _wk not in st.session_state:
+        st.session_state[_wk] = _wv
 
 
 def _on_template_change():
@@ -219,6 +455,10 @@ def _on_template_change():
 
 
 st.title("Solar PV, Inverter, Battery & Proposal Generator")
+if st.session_state.get("active_project_name"):
+    st.caption(f"Active Cloud Project: **{st.session_state['active_project_name']}**")
+if st.session_state.get("cloud_status_notice"):
+    st.success(st.session_state.pop("cloud_status_notice"))
 
 # Fixed engineering & site constants
 cell_temp_rise = 28.0
@@ -236,7 +476,7 @@ has_lps = False
 use_bill = False
 monthly_bill_kwh = 0.0
 
-# Sizing defaults
+# Sizing defaults (overridden by active sidebar widgets)
 storage_hours = 12.0
 cloud_buffer_pct = 15.0
 dod = 0.85
@@ -244,13 +484,17 @@ batt_eff = 0.95
 batt_voltage = 51.2
 max_c_rate = 0.5
 batt_len_m = 3.0
-batt_sizing_mode = "Auto Max (Energy + C-Rate + Inv. Ratio)"
+batt_sizing_mode = BATT_SIZING_MODES[0]
 inv_ratio_profile = "2x Inverter (Standard)"
 inv_ratio_mult = 2.0
+batt_preset_name = st.session_state["w_batt_preset_name"]
 
 with st.sidebar:
+    # Placeholder at the very top of the sidebar; populated at the bottom once all live tables & KPIs are ready
+    cloud_sidebar_box = st.container()
+
     with st.expander("1. System & Battery", expanded=True):
-        system_mode = st.selectbox("System Architecture", SYSTEM_MODES)
+        system_mode = st.selectbox("System Architecture", SYSTEM_MODES, key="w_system_mode")
         is_no_pv = system_mode == "Backup Only / UPS (No PV)"
         is_no_batt = system_mode == "On-Grid (No Battery)"
         off_grid_mode = system_mode == "Off-Grid (All Loads)"
@@ -261,14 +505,15 @@ with st.sidebar:
                 if is_no_pv
                 else "Night / Outage Backup Duration (Hours)"
             )
-            default_duration = 6.0 if is_no_pv else 12.0
+            dur_key = f"storage_hours_input_{'ups' if is_no_pv else 'pv'}"
+            if dur_key not in st.session_state:
+                st.session_state[dur_key] = 6.0 if is_no_pv else 12.0
             storage_hours = st.number_input(
                 duration_label,
                 min_value=1.0,
                 max_value=72.0,
-                value=default_duration,
                 step=1.0,
-                key=f"storage_hours_input_{'ups' if is_no_pv else 'pv'}",
+                key=dur_key,
                 help="Duration without grid/solar power that the battery must cover.",
             )
 
@@ -277,7 +522,6 @@ with st.sidebar:
                     "Daytime Cloud / Shade Buffer (%)",
                     min_value=0.0,
                     max_value=50.0,
-                    value=15.0,
                     step=5.0,
                     key="cloud_buffer_pct_input",
                     help="Extra battery reserve as a percentage of daytime PV-covered load to handle clouds or temporary shading.",
@@ -287,56 +531,68 @@ with st.sidebar:
 
             batt_sizing_mode = st.selectbox(
                 "Battery Sizing Method",
-                [
-                    "Auto Max (Energy + C-Rate + Inv. Ratio)",
-                    "Direct Inverter Ratio Package (1x / 1.5x / 2x / 3x)",
-                ],
-                index=0,
+                BATT_SIZING_MODES,
+                key="w_batt_sizing_mode",
                 help="Auto Max picks the largest of Energy, C-Rate, and Inverter Ratio. Direct Package sizes directly by the chosen Inverter Ratio (while showing actual backup hours).",
             )
             inv_ratio_profile = st.selectbox(
                 "Battery-to-Inverter Sizing Rule",
                 list(INV_RATIO_PROFILES.keys()),
-                index=2,
+                key="w_inv_ratio_profile",
                 help="Total battery capacity relative to inverter rating: 1x, 1.5x, 2x, or 3x Inverter.",
             )
             inv_ratio_mult = INV_RATIO_PROFILES[inv_ratio_profile]
 
-            batt_preset_name = st.selectbox("Battery Preset", list(batt_map.keys()), index=0)
+            batt_preset_name = st.selectbox("Battery Preset", batt_names, key="w_batt_preset_name")
             b_pre = batt_map[batt_preset_name]
 
             dod = float(b_pre.get("dod", 0.85))
             batt_eff = float(b_pre.get("eff", 0.95))
-            volt_opts = [24.0, 48.0, 51.2, 200.0, 400.0]
             pre_v = float(b_pre.get("voltage", 51.2))
-            v_idx = volt_opts.index(pre_v) if pre_v in volt_opts else 2
+            batt_v_key = f"batt_v_{batt_preset_name}"
+            if batt_v_key not in st.session_state:
+                st.session_state[batt_v_key] = pre_v if pre_v in VOLT_OPTIONS else 51.2
             batt_voltage = st.selectbox(
                 "Nominal Battery Voltage (V)",
-                volt_opts,
-                index=v_idx,
-                key=f"batt_v_{batt_preset_name}",
+                VOLT_OPTIONS,
+                key=batt_v_key,
             )
+
+            batt_c_key = f"batt_c_{batt_preset_name}"
+            if batt_c_key not in st.session_state:
+                st.session_state[batt_c_key] = float(b_pre.get("max_c_rate", 0.5))
             max_c_rate = st.number_input(
                 "Battery Max Continuous C-Rate",
                 min_value=0.2,
                 max_value=2.0,
-                value=float(b_pre.get("max_c_rate", 0.5)),
                 step=0.1,
-                key=f"batt_c_{batt_preset_name}",
+                key=batt_c_key,
                 help="Continuous discharge C-rate limit (e.g., 0.5C for LV LiFePO4, 0.8C-1.0C for HV LiFePO4).",
             )
-            batt_len_m = st.number_input("Battery Cable Length - One-Way (m)", min_value=0.5, value=3.0, step=0.5)
+            batt_len_m = st.number_input(
+                "Battery Cable Length - One-Way (m)",
+                min_value=0.5,
+                step=0.5,
+                key="w_batt_len_m",
+            )
 
     with st.expander("2. PV Panel, Site Temp & Roof", expanded=False):
-        panel_preset_name = st.selectbox("PV Panel Preset", list(panel_map.keys()), index=0, disabled=is_no_pv)
+        panel_preset_name = st.selectbox(
+            "PV Panel Preset",
+            panel_names,
+            key="w_panel_preset_name",
+            disabled=is_no_pv,
+        )
         p_pre = panel_map[panel_preset_name]
 
+        p_watt_key = f"p_watt_{panel_preset_name}"
+        if p_watt_key not in st.session_state:
+            st.session_state[p_watt_key] = float(p_pre.get("watt", 580.0))
         panel_watt = st.number_input(
             "Panel Power (Wp)",
             min_value=100.0,
-            value=float(p_pre.get("watt", 580.0)),
             step=10.0,
-            key=f"p_watt_{panel_preset_name}",
+            key=p_watt_key,
             disabled=is_no_pv,
         )
         panel_voc = float(p_pre.get("voc", 51.4))
@@ -345,62 +601,78 @@ with st.sidebar:
         panel_isc = float(p_pre.get("isc", 14.30))
         beta_voc = float(p_pre.get("beta_voc", -0.26))
         beta_vmp = float(p_pre.get("beta_vmp", -0.32))
+
+        p_len_key = f"p_len_{panel_preset_name}"
+        if p_len_key not in st.session_state:
+            st.session_state[p_len_key] = float(p_pre.get("length_m", 2.278))
         panel_length_m = st.number_input(
             "Panel Length (m)",
             min_value=0.5,
-            value=float(p_pre.get("length_m", 2.278)),
             step=0.01,
             format="%.3f",
-            key=f"p_len_{panel_preset_name}",
+            key=p_len_key,
             disabled=is_no_pv,
         )
+
+        p_wid_key = f"p_wid_{panel_preset_name}"
+        if p_wid_key not in st.session_state:
+            st.session_state[p_wid_key] = float(p_pre.get("width_m", 1.134))
         panel_width_m = st.number_input(
             "Panel Width (m)",
             min_value=0.5,
-            value=float(p_pre.get("width_m", 1.134)),
             step=0.01,
             format="%.3f",
-            key=f"p_wid_{panel_preset_name}",
+            key=p_wid_key,
             disabled=is_no_pv,
         )
 
-        t_amb_min = st.number_input("Min Ambient Temp (C)", min_value=-40.0, max_value=25.0, value=-5.0, step=1.0, disabled=is_no_pv)
-        t_amb_max = st.number_input("Max Ambient Temp (C)", min_value=15.0, max_value=60.0, value=45.0, step=1.0, disabled=is_no_pv)
+        t_amb_min = st.number_input("Min Ambient Temp (C)", min_value=-40.0, max_value=25.0, step=1.0, key="w_t_amb_min", disabled=is_no_pv)
+        t_amb_max = st.number_input("Max Ambient Temp (C)", min_value=15.0, max_value=60.0, step=1.0, key="w_t_amb_max", disabled=is_no_pv)
 
     with st.expander("3. Inverter & MPPT Limits", expanded=False):
-        inv_preset_name = st.selectbox("Inverter Preset", list(inv_map.keys()), index=0)
+        inv_preset_name = st.selectbox("Inverter Preset", inv_names, key="w_inv_preset_name")
         i_pre = inv_map[inv_preset_name]
 
         max_phase_share_pct = float(i_pre.get("phase_share_pct", 50.0))
+
+        inv_kw_key = f"inv_kw_{inv_preset_name}"
+        if inv_kw_key not in st.session_state:
+            st.session_state[inv_kw_key] = float(i_pre.get("rated_kw", 0.0))
         selected_3p_inv_kw = st.number_input(
             "Fixed Inverter Rating (kW, 0 = Auto)",
             min_value=0.0,
-            value=float(i_pre.get("rated_kw", 0.0)),
             step=1.0,
-            key=f"inv_kw_{inv_preset_name}",
+            key=inv_kw_key,
         )
+
+        inv_surge_key = f"inv_surge_{inv_preset_name}"
+        if inv_surge_key not in st.session_state:
+            st.session_state[inv_surge_key] = float(i_pre.get("surge_factor", 1.5))
         inv_surge_factor = st.number_input(
             "Inverter Safe Surge Factor (x Rated)",
             min_value=1.1,
             max_value=2.5,
-            value=float(i_pre.get("surge_factor", 1.5)),
             step=0.1,
-            key=f"inv_surge_{inv_preset_name}",
+            key=inv_surge_key,
             help="Safe short-term overload factor for motor starting without tripping (typically 1.5x for hybrid inverters).",
         )
+
+        inv_dcac_key = f"inv_dcac_{inv_preset_name}"
+        if inv_dcac_key not in st.session_state:
+            st.session_state[inv_dcac_key] = float(i_pre.get("max_dc_ac_ratio", 1.25))
         max_dc_ac_ratio = st.number_input(
             "Max PV DC/AC Ratio",
             min_value=1.00,
             max_value=1.60,
-            value=float(i_pre.get("max_dc_ac_ratio", 1.25)),
             step=0.05,
-            key=f"inv_dcac_{inv_preset_name}",
+            key=inv_dcac_key,
             disabled=is_no_pv,
             help="Maximum allowed PV array kWp divided by Inverter kW to prevent heavy clipping (typically 1.20-1.25).",
         )
+
         check_all_active_peak = st.checkbox(
             "Enforce Full Connected Load Peak Check",
-            value=True,
+            key="w_check_all_active_peak",
             help="Ensures the inverter can handle all selected appliances running simultaneously (running_kw / PF).",
         )
 
@@ -413,13 +685,13 @@ with st.sidebar:
         preset_mppt_isc_max = float(i_pre.get("isc_max", 34.0))
 
     with st.expander("4. Cabling & Key Factors", expanded=False):
-        dc_len_m = st.number_input("DC String Length - One-Way (m)", min_value=1.0, value=20.0, step=1.0, disabled=is_no_pv)
-        ac_len_m = st.number_input("AC Output Length - One-Way (m)", min_value=1.0, value=15.0, step=1.0)
-        psh = st.number_input("Peak Sun Hours (PSH)", min_value=2.0, max_value=8.0, value=5.0, step=0.1, disabled=is_no_pv)
-        diversity = st.number_input("Diversity Factor", min_value=0.30, max_value=1.00, value=0.75, step=0.05)
-        pf = st.number_input("Power Factor (cos phi)", min_value=0.75, max_value=1.00, value=0.90, step=0.01)
-        inv_eff = st.number_input("Inverter Efficiency", min_value=0.80, max_value=0.99, value=0.94, step=0.01)
-        safety_margin = st.number_input("Design Safety Margin", min_value=1.00, max_value=1.50, value=1.15, step=0.05)
+        dc_len_m = st.number_input("DC String Length - One-Way (m)", min_value=1.0, step=1.0, key="w_dc_len_m", disabled=is_no_pv)
+        ac_len_m = st.number_input("AC Output Length - One-Way (m)", min_value=1.0, step=1.0, key="w_ac_len_m")
+        psh = st.number_input("Peak Sun Hours (PSH)", min_value=2.0, max_value=8.0, step=0.1, key="w_psh", disabled=is_no_pv)
+        diversity = st.number_input("Diversity Factor", min_value=0.30, max_value=1.00, step=0.05, key="w_diversity")
+        pf = st.number_input("Power Factor (cos phi)", min_value=0.75, max_value=1.00, step=0.01, key="w_pf")
+        inv_eff = st.number_input("Inverter Efficiency", min_value=0.80, max_value=0.99, step=0.01, key="w_inv_eff")
+        safety_margin = st.number_input("Design Safety Margin", min_value=1.00, max_value=1.50, step=0.05, key="w_safety_margin")
 
 kpi_container = st.container()
 
@@ -1063,27 +1335,28 @@ with tab_scenarios:
         "and battery sizing across Grid-Only, Direct-On-Line (DOL), VFD/Soft-Starter, and UPS-Only options."
     )
 
+    scen_heavy_key = f"scen_heavy_{selected_tpl}_{st.session_state['loads_editor_ver']}"
+    if scen_heavy_key not in st.session_state:
+        st.session_state[scen_heavy_key] = default_heavy_loads
+
     sc_c1, sc_c2, sc_c3, sc_c4 = st.columns([2.4, 1.0, 1.0, 1.0])
     with sc_c1:
         selected_heavy_loads = st.multiselect(
             "Heavy / Optional Loads (Grid-Only in A, Included in B & C)",
             options=all_load_names,
-            default=default_heavy_loads,
-            key=f"scen_heavy_{selected_tpl}_{st.session_state['loads_editor_ver']}",
+            key=scen_heavy_key,
         )
     with sc_c2:
         scen_vfd_surge = st.number_input(
             "VFD / Soft-Starter Surge Cap (x)",
             min_value=1.1,
             max_value=2.5,
-            value=1.5,
             step=0.1,
             key="scen_vfd_surge_cap",
         )
     with sc_c3:
         scen_include_ups = st.checkbox(
             "Include UPS (No PV)",
-            value=True,
             key="scen_include_ups",
         )
     with sc_c4:
@@ -1091,7 +1364,6 @@ with tab_scenarios:
             "UPS Outage (Hours)",
             min_value=1.0,
             max_value=48.0,
-            value=6.0,
             step=1.0,
             disabled=not scen_include_ups,
             key="scen_ups_hours",
@@ -1178,34 +1450,41 @@ with tab_proposal:
 
     p_col1, p_col2 = st.columns(2)
     with p_col1:
-        prop_client_name = st.text_input("Client Name", value="")
-        prop_project_title = st.text_input("Project Title", value="")
-        prop_location = st.text_input("Project Location", value="")
+        prop_client_name = st.text_input("Client Name", key="w_prop_client_name")
+        prop_project_title = st.text_input("Project Title", key="w_prop_project_title")
+        prop_location = st.text_input("Project Location", key="w_prop_location")
     with p_col2:
-        prop_contact = st.text_input("Contact Person", value="")
-        prop_number = st.text_input("Proposal Number", value="")
-        prop_date = st.text_input("Proposal Date", value="1405/09/14")
-
-    auto_excluded_raw = excluded_df["Appliance"].tolist() if not excluded_df.empty else []
-    default_excluded_en = (
-        "Central Chiller"
-        if any(_is_excluded_chiller(n) for n in auto_excluded_raw)
-        else ", ".join(str(x) for x in auto_excluded_raw)
-    )
+        prop_contact = st.text_input("Contact Person", key="w_prop_contact")
+        prop_number = st.text_input("Proposal Number", key="w_prop_number")
+        prop_date = st.text_input("Proposal Date", key="w_prop_date")
 
     o_col1, o_col2, o_col3, o_col4 = st.columns([1.5, 1.0, 1.0, 1.0])
     with o_col1:
-        prop_excluded_fa = st.text_input("Excluded Loads", value=default_excluded_en)
+        prop_excluded_fa = st.text_input("Excluded Loads", key="w_prop_excluded_fa")
     with o_col2:
         included_solar_cable_m = int(
-            st.number_input("Included Solar Cable (m)", min_value=0, max_value=500, value=0 if is_no_pv else 50, step=10, disabled=is_no_pv)
+            st.number_input(
+                "Included Solar Cable (m)",
+                min_value=0,
+                max_value=500,
+                step=10,
+                key="w_included_solar_cable_m",
+                disabled=is_no_pv,
+            )
         )
     with o_col3:
-        gen_range_pct = st.number_input("Daily Gen Variance (+/- %)", min_value=0, max_value=25, value=6, step=1, disabled=is_no_pv)
+        gen_range_pct = st.number_input(
+            "Daily Gen Variance (+/- %)",
+            min_value=0,
+            max_value=25,
+            step=1,
+            key="w_gen_range_pct",
+            disabled=is_no_pv,
+        )
     with o_col4:
-        prepared_by = st.text_input("Prepared By", value="")
+        prepared_by = st.text_input("Prepared By", key="w_prepared_by")
 
-    include_appendix = st.checkbox("Include Engineering Appendix", value=False)
+    include_appendix = st.checkbox("Include Engineering Appendix", key="w_include_appendix")
     daily_gen_min = 0.0 if is_no_pv else max(0.0, round(pv_daily_gen_kwh * (1.0 - gen_range_pct / 100.0)))
     daily_gen_max = 0.0 if is_no_pv else max(daily_gen_min, round(pv_daily_gen_kwh * (1.0 + gen_range_pct / 100.0)))
 
@@ -1257,7 +1536,7 @@ with tab_proposal:
             installed_kwh=req_batt_kwh,
             daily_gen_min_kwh=daily_gen_min,
             daily_gen_max_kwh=daily_gen_max,
-            included_solar_cable_m=included_solar_cable_m,
+            included_solar_cable_m=0 if is_no_pv else included_solar_cable_m,
             excluded_loads_fa=prop_excluded_fa,
             meters_df=meters_clean,
             font_name=FIXED_FONT_NAME,
@@ -1409,3 +1688,189 @@ with tab_report:
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             use_container_width=True,
         )
+
+# -------------------- SIDEBAR TOP: CLOUD DATABASE SAVE / LOAD --------------------
+current_project_payload = {
+    "version": 1,
+    "selected_tpl_key": selected_tpl,
+    "loads": loads_clean.to_dict("records"),
+    "meters": meters_clean.to_dict("records"),
+    "sidebar": {
+        "system_mode": system_mode,
+        "storage_hours": float(storage_hours),
+        "cloud_buffer_pct": float(cloud_buffer_pct),
+        "batt_sizing_mode": batt_sizing_mode,
+        "inv_ratio_profile": inv_ratio_profile,
+        "batt_preset_name": batt_preset_name,
+        "batt_voltage": float(batt_voltage),
+        "max_c_rate": float(max_c_rate),
+        "batt_len_m": float(batt_len_m),
+        "panel_preset_name": panel_preset_name,
+        "panel_watt": float(panel_watt),
+        "panel_length_m": float(panel_length_m),
+        "panel_width_m": float(panel_width_m),
+        "t_amb_min": float(t_amb_min),
+        "t_amb_max": float(t_amb_max),
+        "inv_preset_name": inv_preset_name,
+        "selected_3p_inv_kw": float(selected_3p_inv_kw),
+        "inv_surge_factor": float(inv_surge_factor),
+        "max_dc_ac_ratio": float(max_dc_ac_ratio),
+        "check_all_active_peak": bool(check_all_active_peak),
+        "dc_len_m": float(dc_len_m),
+        "ac_len_m": float(ac_len_m),
+        "psh": float(psh),
+        "diversity": float(diversity),
+        "pf": float(pf),
+        "inv_eff": float(inv_eff),
+        "safety_margin": float(safety_margin),
+    },
+    "scenario": {
+        "heavy_loads": list(selected_heavy_loads),
+        "vfd_surge_cap": float(scen_vfd_surge),
+        "include_ups": bool(scen_include_ups),
+        "ups_hours": float(scen_ups_hours),
+    },
+    "proposal": {
+        "client_name": prop_client_name,
+        "project_title": prop_project_title,
+        "location": prop_location,
+        "contact": prop_contact,
+        "number": prop_number,
+        "date": prop_date,
+        "excluded_fa": prop_excluded_fa,
+        "included_solar_cable_m": int(included_solar_cable_m),
+        "gen_range_pct": int(gen_range_pct),
+        "prepared_by": prepared_by,
+        "include_appendix": bool(include_appendix),
+    },
+}
+
+live_project_summary = (
+    f"{proposed_inv_kw:g}kW Inv | "
+    + ("UPS" if is_no_pv else f"{installed_pv_kwp:.1f}kWp PV")
+    + " | "
+    + ("No Batt" if is_no_batt else f"{req_batt_kwh:.1f}kWh Batt")
+)
+
+with cloud_sidebar_box:
+    with st.expander("0. Cloud Projects (Database)", expanded=False):
+        cloud_ready = is_cloud_configured()
+        if "cloud_project_name_input" not in st.session_state:
+            st.session_state["cloud_project_name_input"] = st.session_state.get("active_project_name", "")
+
+        proj_name_in = st.text_input(
+            "Project Name",
+            placeholder="e.g. Lavasan_Villa_119911011",
+            key="cloud_project_name_input",
+        )
+
+        if cloud_ready:
+            if "cloud_projects_cache" not in st.session_state:
+                try:
+                    st.session_state["cloud_projects_cache"] = list_projects()
+                    st.session_state["cloud_last_error"] = ""
+                except Exception as exc:
+                    st.session_state["cloud_projects_cache"] = []
+                    st.session_state["cloud_last_error"] = str(exc)
+
+            c_save, c_ref = st.columns([1.6, 1.0])
+            if c_save.button("Save to Cloud", type="primary", use_container_width=True):
+                if not proj_name_in.strip():
+                    st.warning("Enter a project name before saving.")
+                else:
+                    try:
+                        save_project(
+                            project_name=proj_name_in.strip(),
+                            payload=current_project_payload,
+                            client_name=prop_client_name,
+                            location=prop_location,
+                            summary=live_project_summary,
+                        )
+                        st.session_state["active_project_name"] = proj_name_in.strip()
+                        st.session_state["cloud_projects_cache"] = list_projects()
+                        st.session_state["cloud_last_error"] = ""
+                        st.success(f"Saved '{proj_name_in.strip()}' to cloud.")
+                    except Exception as exc:
+                        st.error(f"Save failed: {exc}")
+
+            if c_ref.button("Refresh", use_container_width=True):
+                try:
+                    st.session_state["cloud_projects_cache"] = list_projects()
+                    st.session_state["cloud_last_error"] = ""
+                except Exception as exc:
+                    st.session_state["cloud_last_error"] = str(exc)
+
+            if st.session_state.get("cloud_last_error"):
+                st.error(st.session_state["cloud_last_error"])
+
+            saved_rows = st.session_state.get("cloud_projects_cache", [])
+            if saved_rows:
+                row_map = {r["project_name"]: r for r in saved_rows if r.get("project_name")}
+                chosen_proj = st.selectbox(
+                    "Saved Cloud Projects",
+                    options=list(row_map.keys()),
+                    format_func=lambda n: f"{n} ({row_map[n].get('summary', '')})" if row_map[n].get("summary") else n,
+                    key="cloud_selected_project",
+                )
+                meta_row = row_map.get(chosen_proj, {})
+                upd_str = str(meta_row.get("updated_at", ""))[:16].replace("T", " ")
+                if upd_str:
+                    st.caption(f"Updated (UTC): {upd_str}")
+
+                c_load, c_del = st.columns(2)
+                if c_load.button("Load Project", use_container_width=True):
+                    try:
+                        rec = load_project(chosen_proj)
+                        if rec and isinstance(rec.get("payload"), dict):
+                            st.session_state["pending_load_payload"] = rec["payload"]
+                            st.session_state["pending_load_name"] = chosen_proj
+                            st.rerun()
+                        else:
+                            st.error("Project record not found or payload is invalid.")
+                    except Exception as exc:
+                        st.error(f"Load failed: {exc}")
+
+                confirm_del = st.checkbox("Confirm delete", value=False, key="cloud_confirm_del")
+                if c_del.button("Delete", disabled=not confirm_del, use_container_width=True):
+                    try:
+                        delete_project(chosen_proj)
+                        st.session_state["cloud_projects_cache"] = list_projects()
+                        if st.session_state.get("active_project_name") == chosen_proj:
+                            st.session_state["active_project_name"] = ""
+                        st.success(f"Deleted '{chosen_proj}'.")
+                        st.rerun()
+                    except Exception as exc:
+                        st.error(f"Delete failed: {exc}")
+            else:
+                st.caption("No saved projects in cloud database yet.")
+        else:
+            st.info(
+                "Cloud DB not configured yet. Add SUPABASE_URL and SUPABASE_KEY in Streamlit Cloud Settings -> Secrets."
+            )
+            if st.button("Test Cloud Config", use_container_width=True):
+                ok, msg = test_connection()
+                if ok:
+                    st.success(msg)
+                else:
+                    st.warning(msg)
+
+        st.divider()
+        st.caption("Local JSON Backup (Offline / Archive)")
+        safe_file_stem = (proj_name_in.strip() or "solar_project").replace(" ", "_")
+        st.download_button(
+            label="Export Project (.json)",
+            data=json.dumps(current_project_payload, indent=2, ensure_ascii=False).encode("utf-8"),
+            file_name=f"{safe_file_stem}.json",
+            mime="application/json",
+            use_container_width=True,
+        )
+        uploaded_json = st.file_uploader("Import Project (.json)", type=["json"], key="local_json_uploader")
+        if uploaded_json is not None:
+            if st.button("Load Uploaded JSON", use_container_width=True):
+                try:
+                    loaded_obj = json.loads(uploaded_json.getvalue().decode("utf-8"))
+                    st.session_state["pending_load_payload"] = loaded_obj
+                    st.session_state["pending_load_name"] = Path(uploaded_json.name).stem
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"Invalid JSON file: {exc}")
