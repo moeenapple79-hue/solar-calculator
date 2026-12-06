@@ -9,9 +9,11 @@ from engine import (
     USAGE_WINDOWS,
     balance_loads,
     build_excel_report,
+    build_scenario_comparison,
     calc_cables_and_protection,
     calc_load_energy_split,
     calc_string_voltage_bounds,
+    detect_default_heavy_loads,
     evaluate_mppt_table,
     get_default_meters_for_template,
     infer_default_usage_window,
@@ -421,14 +423,15 @@ with st.sidebar:
 
 kpi_container = st.container()
 
-tab_loads, tab_pv, tab_batt, tab_phase, tab_bos, tab_proposal, tab_report = st.tabs([
+tab_loads, tab_pv, tab_batt, tab_phase, tab_bos, tab_scenarios, tab_proposal, tab_report = st.tabs([
     "1. Loads & Meters",
     "2. PV, MPPT & Roof",
     "3. Battery & Day/Night",
     "4. Meters & 3-Phase",
     "5. Cables & Protection",
-    "6. Proposal (DOCX)",
-    "7. Technical Reports",
+    "6. Scenario Comparison",
+    "7. Proposal (DOCX)",
+    "8. Technical Reports",
 ])
 
 with tab_loads:
@@ -1029,7 +1032,146 @@ with kpi_container:
         "No PV" if is_no_pv else f"Net: {net_area_m2:.1f} m2",
     )
 
-# -------------------- TAB 6: ON-DEMAND PROPOSAL (DOCX) --------------------
+# -------------------- TAB 6: SCENARIO COMPARISON --------------------
+panel_spec_live = {
+    "watt": panel_watt,
+    "voc": panel_voc,
+    "vmp": panel_vmp,
+    "imp": panel_imp,
+    "isc": panel_isc,
+    "beta_voc": beta_voc,
+    "beta_vmp": beta_vmp,
+    "length_m": panel_length_m,
+    "width_m": panel_width_m,
+}
+
+all_load_names = []
+if not loads_clean.empty:
+    for _n in loads_clean["Appliance"].astype(str).str.strip().tolist():
+        if _n and _n not in all_load_names:
+            all_load_names.append(_n)
+
+default_heavy_loads = [
+    n for n in detect_default_heavy_loads(loads_clean, heavy_kw_threshold=3.0, heavy_surge_threshold=2.5)
+    if n in all_load_names
+]
+
+with tab_scenarios:
+    st.subheader("Engineering Scenario Comparison (Optimized vs. Full DOL vs. VFD / UPS)")
+    st.caption(
+        "Compare how heavy / high-surge loads (e.g., central chiller, 3P jet pumps, elevators) impact inverter, PV, "
+        "and battery sizing across Grid-Only, Direct-On-Line (DOL), VFD/Soft-Starter, and UPS-Only options."
+    )
+
+    sc_c1, sc_c2, sc_c3, sc_c4 = st.columns([2.4, 1.0, 1.0, 1.0])
+    with sc_c1:
+        selected_heavy_loads = st.multiselect(
+            "Heavy / Optional Loads (Grid-Only in A, Included in B & C)",
+            options=all_load_names,
+            default=default_heavy_loads,
+            key=f"scen_heavy_{selected_tpl}_{st.session_state['loads_editor_ver']}",
+        )
+    with sc_c2:
+        scen_vfd_surge = st.number_input(
+            "VFD / Soft-Starter Surge Cap (x)",
+            min_value=1.1,
+            max_value=2.5,
+            value=1.5,
+            step=0.1,
+            key="scen_vfd_surge_cap",
+        )
+    with sc_c3:
+        scen_include_ups = st.checkbox(
+            "Include UPS (No PV)",
+            value=True,
+            key="scen_include_ups",
+        )
+    with sc_c4:
+        scen_ups_hours = st.number_input(
+            "UPS Outage (Hours)",
+            min_value=1.0,
+            max_value=48.0,
+            value=6.0,
+            step=1.0,
+            disabled=not scen_include_ups,
+            key="scen_ups_hours",
+        )
+
+    scenario_matrix_df, scenario_results, scenario_meta = build_scenario_comparison(
+        loads_df=loads_clean,
+        meters_df=meters_clean,
+        heavy_load_names=selected_heavy_loads,
+        vfd_surge_cap=scen_vfd_surge,
+        include_ups_scenario=scen_include_ups,
+        ups_outage_hours=scen_ups_hours,
+        base_system_mode=system_mode,
+        panel_spec=panel_spec_live,
+        inverter_presets=inverter_presets,
+        psh=psh,
+        pr=pr,
+        diversity=diversity,
+        pf=pf,
+        inv_eff=inv_eff,
+        safety_margin=safety_margin,
+        phase_share_ratio=phase_share_ratio,
+        inv_surge_factor=inv_surge_factor,
+        max_dc_ac_ratio=max_dc_ac_ratio,
+        check_all_active_peak=check_all_active_peak,
+        storage_hours=storage_hours,
+        cloud_buffer_pct=cloud_buffer_pct,
+        dod=dod,
+        batt_eff=batt_eff,
+        max_c_rate=max_c_rate,
+        batt_voltage=batt_voltage,
+        batt_sizing_mode=batt_sizing_mode,
+        inv_ratio_mult=inv_ratio_mult,
+        inv_ratio_profile=inv_ratio_profile,
+        t_amb_min=t_amb_min,
+        t_amb_max=t_amb_max,
+        cell_temp_rise=cell_temp_rise,
+        area_factor=area_factor,
+        ac_phase_override=ac_phase_override,
+    )
+
+    sc_cols = st.columns(len(scenario_results))
+    base_a = scenario_results[0]
+    for col, res in zip(sc_cols, scenario_results):
+        delta_inv = res["proposed_inv_kw"] - base_a["proposed_inv_kw"]
+        inv_delta_txt = (
+            "Baseline"
+            if res["name"] == base_a["name"]
+            else (f"{delta_inv:+g} kW vs. A" if abs(delta_inv) > 1e-6 else "Same Inv. as A")
+        )
+        col.metric(
+            res["name"].split(":")[0] + " - " + ("UPS" if res["is_no_pv"] else f"{res['installed_pv_kwp']:.1f} kWp"),
+            f"{res['proposed_inv_kw']:g} kW Inv / {res['req_batt_kwh']:.1f} kWh",
+            inv_delta_txt,
+        )
+
+    st.dataframe(scenario_matrix_df, use_container_width=True, hide_index=True)
+
+    if not selected_heavy_loads:
+        st.info(
+            "No heavy or optional loads are currently selected for comparison. "
+            "Pick one or more appliances above (e.g., Chiller or Jet Pump) to compare Grid-Only vs. DOL vs. VFD impact."
+        )
+    else:
+        notes_sc = []
+        if scenario_meta["inv_saved_a_vs_b_kw"] > 0:
+            notes_sc.append(
+                f"Keeping {', '.join(selected_heavy_loads)} on Grid-Only (Scenario A) reduces inverter size by "
+                f"**{scenario_meta['inv_saved_a_vs_b_kw']:g} kW** and battery capacity by "
+                f"**{scenario_meta['batt_saved_a_vs_b_kwh']:.1f} kWh** compared to Full DOL (Scenario B)."
+            )
+        if scenario_meta["inv_saved_c_vs_b_kw"] > 0:
+            notes_sc.append(
+                f"Adding a VFD / Soft-Starter (Scenario C, Surge <= {scen_vfd_surge:g}x) cuts the Full-Load inverter "
+                f"requirement by **{scenario_meta['inv_saved_c_vs_b_kw']:g} kW** compared to Direct-On-Line starting (Scenario B)."
+            )
+        if notes_sc:
+            st.success(" ".join(notes_sc))
+
+# -------------------- TAB 7: ON-DEMAND PROPOSAL (DOCX) --------------------
 with tab_proposal:
     st.subheader("Technical Proposal Generator (DOCX)")
     st.caption("Leave Client/Title/Location empty or 'auto' to use standard Persian defaults in the Word document.")
@@ -1140,7 +1282,7 @@ with tab_proposal:
             use_container_width=True,
         )
 
-# -------------------- TAB 7: AUDIT TRAIL & ON-DEMAND EXCEL --------------------
+# -------------------- TAB 8: AUDIT TRAIL & ON-DEMAND EXCEL --------------------
 with tab_report:
     st.subheader("Engineering Audit Trail: Assumptions, Formulas & Step-by-Step Sizing")
     st.caption(
@@ -1213,13 +1355,33 @@ with tab_report:
                 else f"Method: {batt_sizing_mode} | Governing: {batt_sizing_driver} | Usable AC: {usable_batt_kwh:.2f} kWh"
             ),
         },
+        {
+            "Section": "6. Scenario Comparison",
+            "Parameter": "Optimized (A) vs. Full DOL (B) vs. Full VFD (C)",
+            "Formula / Basis": (
+                "Heavy Loads Toggled: "
+                + (", ".join(scenario_meta["heavy_loads"]) if scenario_meta["heavy_loads"] else "None")
+                + f" | VFD Cap={scen_vfd_surge:g}x"
+            ),
+            "Value": scenario_meta["summary_line"],
+            "Unit / Note": (
+                f"Grid-Only Saves: {scenario_meta['inv_saved_a_vs_b_kw']:g} kW Inv / {scenario_meta['batt_saved_a_vs_b_kwh']:.1f} kWh Batt | "
+                f"VFD Saves vs. DOL: {scenario_meta['inv_saved_c_vs_b_kw']:g} kW Inv"
+            ),
+        },
     ]
 
     summary_metrics_df = pd.DataFrame(audit_rows)
     st.dataframe(summary_metrics_df, use_container_width=True, hide_index=True)
 
+    st.divider()
+    st.subheader("Scenario Comparison Report")
+    st.caption("Included as a dedicated 'Scenario Comparison' worksheet in the exported Excel audit report.")
+    st.dataframe(scenario_matrix_df, use_container_width=True, hide_index=True)
+
     excel_fp = _fingerprint({
         "summary": audit_rows,
+        "scenarios": scenario_matrix_df.to_dict("records"),
         "loads": loads_clean.to_dict("records"),
         "meters": meters_clean.to_dict("records"),
     })
@@ -1233,6 +1395,7 @@ with tab_report:
             phase_df=phase_df,
             cable_df=cable_df,
             prot_df=prot_df,
+            scenario_df=scenario_matrix_df,
         )
         st.session_state["excel_fp"] = excel_fp
 
