@@ -1,5 +1,6 @@
+from __future__ import annotations
+
 from io import BytesIO
-import math
 import pandas as pd
 from docx import Document
 from docx.enum.table import WD_TABLE_ALIGNMENT, WD_ALIGN_VERTICAL
@@ -17,6 +18,14 @@ TEXT_DARK = RGBColor(0x1E, 0x29, 0x3B)
 TEXT_MUTED = RGBColor(0x47, 0x55, 0x69)
 NAVY_RGB = RGBColor(0x1B, 0x36, 0x5D)
 WHITE_RGB = RGBColor(0xFF, 0xFF, 0xFF)
+
+DEFAULT_PROPOSAL_TITLE_FA = "پروپوزال فنی"
+DEFAULT_PROPOSAL_SUBTITLE_EN = "TECHNICAL PROPOSAL"
+DEFAULT_PROVIDER_COMPANY_FA = "شرکت پایش انرژی مبنا"
+DEFAULT_PROVIDER_BRAND_FA = "برند راهکارهای ذخیره‌سازی انرژی: RAIMAX"
+DEFAULT_CLIENT_NAME_FA = "جناب آقای ..."
+DEFAULT_PROJECT_TITLE_FA = "سیستم خورشیدی ساختمان مسکونی"
+DEFAULT_PROJECT_LOCATION_FA = "تهران"
 
 PERSIAN_NUM_WORDS = {
     0: "صفر",
@@ -41,6 +50,13 @@ def _fmt_num(val: float, decimals: int = 0) -> str:
     if decimals == 0 or abs(val - round(val)) < 1e-6:
         return f"{int(round(val))}"
     return f"{val:.{decimals}f}"
+
+
+def _resolve_fa_text(val: str, default_fa: str) -> str:
+    s = (val or "").strip()
+    if not s or s.lower() == "auto":
+        return default_fa
+    return s
 
 
 def _set_paragraph_rtl(paragraph, rtl: bool = True):
@@ -179,6 +195,9 @@ def _add_styled_table(
         _set_table_rtl(table)
     _set_table_borders(table)
 
+    for idx, w in enumerate(col_widths_cm):
+        table.columns[idx].width = Cm(w)
+
     # Header row
     hdr_cells = table.rows[0].cells
     trPr = table.rows[0]._tr.get_or_add_trPr()
@@ -270,21 +289,31 @@ def build_persian_proposal_docx(
     proposed_inv_kw: float,
     ac_is_3p: bool,
     installed_kwh: float,
-    num_packs: int,
-    pack_kwh: float,
-    daily_gen_min_kwh: float,
-    daily_gen_max_kwh: float,
-    included_solar_cable_m: int,
-    excluded_loads_fa: str,
-    meters_df: pd.DataFrame,
+    num_packs: int = 0,
+    pack_kwh: float = 0.0,
+    daily_gen_min_kwh: float = 0.0,
+    daily_gen_max_kwh: float = 0.0,
+    included_solar_cable_m: int = 50,
+    excluded_loads_fa: str = "",
+    meters_df: pd.DataFrame | None = None,
     font_name: str = "Tahoma",
     include_appendix: bool = False,
     mppt_df: pd.DataFrame | None = None,
     meter_summary_df: pd.DataFrame | None = None,
     cable_df: pd.DataFrame | None = None,
     prot_df: pd.DataFrame | None = None,
+    batt_voltage: float = 0.0,
+    batt_ah: float = 0.0,
 ) -> bytes:
     doc = Document()
+
+    proposal_title = _resolve_fa_text(proposal_title, DEFAULT_PROPOSAL_TITLE_FA)
+    proposal_subtitle_en = (proposal_subtitle_en or DEFAULT_PROPOSAL_SUBTITLE_EN).strip()
+    provider_company = _resolve_fa_text(provider_company, DEFAULT_PROVIDER_COMPANY_FA)
+    provider_brand = _resolve_fa_text(provider_brand, DEFAULT_PROVIDER_BRAND_FA)
+    client_name = _resolve_fa_text(client_name, DEFAULT_CLIENT_NAME_FA)
+    project_title = _resolve_fa_text(project_title, DEFAULT_PROJECT_TITLE_FA)
+    project_location = _resolve_fa_text(project_location, DEFAULT_PROJECT_LOCATION_FA)
 
     # A4 page setup
     for section in doc.sections:
@@ -310,8 +339,10 @@ def build_persian_proposal_docx(
     gen_max_str = _fmt_num(daily_gen_max_kwh, 0)
 
     meters_short, meters_detail, n_meters = _describe_meters_fa(meters_df)
-    has_excluded = bool(excluded_loads_fa and excluded_loads_fa.strip())
-    excluded_clean = excluded_loads_fa.strip()
+    excluded_clean = (excluded_loads_fa or "").strip()
+    if excluded_clean.lower() == "central chiller":
+        excluded_clean = "چیلر مرکزی"
+    has_excluded = bool(excluded_clean)
 
     # ==================== TOP BANNER ====================
     banner = doc.add_table(rows=1, cols=1)
@@ -398,7 +429,7 @@ def build_persian_proposal_docx(
     _set_paragraph_rtl(pr3, True)
     _add_styled_run(pr3, provider_brand, font_name=font_name, size_pt=9.0, color=TEXT_MUTED, rtl=True)
 
-    if prepared_by.strip():
+    if (prepared_by or "").strip():
         pr4 = c_right.add_paragraph()
         pr4.alignment = WD_ALIGN_PARAGRAPH.RIGHT
         pr4.paragraph_format.space_after = Pt(0)
@@ -464,11 +495,13 @@ def build_persian_proposal_docx(
     _add_section_heading(doc, "مشخصات سیستم پیشنهادی", font_name)
 
     batt_spec_val = f"{batt_kwh_str} kWh" if not is_ongrid else "ندارد (On-Grid)"
-    batt_spec_desc = (
-        f"ظرفیت نامی ذخیره‌ساز انرژی ({num_packs} ماژول × {_fmt_num(pack_kwh, 2)} kWh)"
-        if not is_ongrid
-        else "بهره‌برداری متصل به شبکه بدون بانک باتری"
-    )
+    if is_ongrid:
+        batt_spec_desc = "بهره‌برداری متصل به شبکه بدون بانک باتری"
+    elif batt_voltage > 0 and batt_ah > 0:
+        batt_spec_desc = f"ظرفیت نامی کل ذخیره‌ساز انرژی (معادل {_fmt_num(batt_ah, 0)} Ah در ولتاژ {_fmt_num(batt_voltage, 1)} V)"
+    else:
+        batt_spec_desc = "ظرفیت نامی کل سیستم ذخیره‌ساز انرژی"
+
     inv_desc = (
         "قابل استفاده برای مدیریت شبکه، خورشیدی، باتری و بار"
         if not is_ongrid

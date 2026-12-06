@@ -4,6 +4,8 @@ import json
 import math
 from pathlib import Path
 import pandas as pd
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
 
 CU_RHO = 0.0215
 AL_RHO = 0.0350
@@ -26,9 +28,10 @@ AL_POWER_AMPACITY = {k: round(v * 0.78, 1) for k, v in CU_POWER_AMPACITY.items()
 
 GPV_FUSE_RATINGS = [10, 12, 15, 16, 20, 25, 30, 32]
 DC_SPD_VOLTAGES = [500, 600, 800, 1000, 1200, 1500]
-AC_BREAKER_RATINGS = [10, 16, 20, 25, 32, 40, 50, 63, 80, 100, 125, 160, 200, 250]
-DC_BATT_BREAKER_RATINGS = [32, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400]
-RCD_RATINGS = [25, 40, 63, 80, 100, 125]
+AC_BREAKER_RATINGS = [10, 16, 20, 25, 32, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400]
+DC_BATT_BREAKER_RATINGS = [32, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800]
+RCD_RATINGS = [25, 40, 63, 80, 100, 125, 160, 200, 250]
+STANDARD_INVERTER_KW = [3, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60, 80, 100]
 
 
 def load_catalog_data(json_path: Path) -> dict:
@@ -46,10 +49,13 @@ def get_default_meters() -> pd.DataFrame:
 def get_default_meters_for_template(template_key: str) -> pd.DataFrame:
     if template_key == "villa":
         return pd.DataFrame([
-            {"Meter": "Meter 1 (3P Main / ATS)", "Phase": "3P", "Amps": 32, "ATS": True},
-            {"Meter": "Meter 2 (1P Lighting / Rooms)", "Phase": "1P", "Amps": 32, "ATS": True},
-            {"Meter": "Meter 3 (1P Pool & Garden)", "Phase": "1P", "Amps": 32, "ATS": False},
-            {"Meter": "Meter 4 (1P Auxiliary / Leisure)", "Phase": "1P", "Amps": 32, "ATS": False},
+            {"Meter": "Meter 1 (3P Main / ATS)", "Phase": "3P", "Amps": 40, "ATS": True},
+            {"Meter": "Meter 2 (1P Lighting / Rooms)", "Phase": "1P", "Amps": 25, "ATS": True},
+            {"Meter": "Meter 3 (1P Pool & Garden)", "Phase": "1P", "Amps": 25, "ATS": False},
+        ])
+    if template_key == "standard_house":
+        return pd.DataFrame([
+            {"Meter": "Meter 1 (Main)", "Phase": "1P", "Amps": 32, "ATS": True},
         ])
     return get_default_meters()
 
@@ -81,14 +87,75 @@ def format_load_list(items: list) -> str:
 
 def pick_standard_rating(required_val: float, ratings: list) -> int:
     for r in ratings:
-        if r >= required_val:
-            return r
-    return ratings[-1]
+        if r + 1e-9 >= required_val:
+            return int(r)
+    return int(math.ceil(required_val / 50.0) * 50)
+
+
+def pick_standard_inverter_kw(required_kw: float) -> float:
+    if required_kw <= 0:
+        return 0.0
+    for rating in STANDARD_INVERTER_KW:
+        if rating + 1e-9 >= required_kw:
+            return float(rating)
+    return float(math.ceil(required_kw / 10.0) * 10)
+
+
+def match_auto_inverter_mppt(
+    proposed_inv_kw: float,
+    inverter_presets: list,
+    ac_is_3p: bool = True,
+) -> dict:
+    """Match realistic MPPT specs for an auto-sized commercial inverter rating."""
+    rated_presets = [
+        p for p in inverter_presets
+        if float(p.get("rated_kw", 0.0)) > 0
+    ]
+    phase_matched = [p for p in rated_presets if bool(p.get("is_3p", True)) == ac_is_3p]
+    candidates = phase_matched if phase_matched else rated_presets
+
+    ge_cands = sorted(
+        [p for p in candidates if float(p.get("rated_kw", 0.0)) + 1e-9 >= proposed_inv_kw],
+        key=lambda p: float(p.get("rated_kw", 0.0)),
+    )
+    if ge_cands:
+        chosen = dict(ge_cands[0])
+        chosen["_matched_label"] = f"Auto-matched to {chosen['name']} MPPT limits"
+        return chosen
+
+    # Scale cleanly above the largest catalog preset
+    if proposed_inv_kw <= 12.0:
+        num_mppts, imp_max, isc_max = 2, 26.0, 40.0
+    elif proposed_inv_kw <= 25.0:
+        num_mppts, imp_max, isc_max = 3, 36.0, 48.0
+    elif proposed_inv_kw <= 45.0:
+        num_mppts, imp_max, isc_max = 4, 36.0, 48.0
+    elif proposed_inv_kw <= 75.0:
+        num_mppts, imp_max, isc_max = 6, 40.0, 50.0
+    else:
+        num_mppts, imp_max, isc_max = 8, 40.0, 50.0
+
+    return {
+        "name": f"Auto Scaled {proposed_inv_kw:g}kW",
+        "is_3p": ac_is_3p,
+        "rated_kw": proposed_inv_kw,
+        "vdc_max": 1000.0 if ac_is_3p else 550.0,
+        "mppt_vmin": 200.0 if ac_is_3p else 125.0,
+        "mppt_vmax": 850.0 if ac_is_3p else 480.0,
+        "num_mppts": num_mppts,
+        "max_str_per_mppt": 2,
+        "imp_max": imp_max,
+        "isc_max": isc_max,
+        "phase_share_pct": 50.0 if ac_is_3p else 100.0,
+        "surge_factor": 1.5,
+        "max_dc_ac_ratio": 1.25,
+        "_matched_label": f"Auto-scaled MPPT limits for {proposed_inv_kw:g} kW ({num_mppts} MPPTs)",
+    }
 
 
 def select_cable(min_s_vd: float, req_amps: float, ampacity_map: dict, max_single_size: float = 95.0):
     sizes = sorted(s for s in ampacity_map if s <= max_single_size)
-    for runs in range(1, 5):
+    for runs in range(1, 7):
         for s in sizes:
             if (runs * s) >= min_s_vd and (runs * ampacity_map[s]) >= req_amps:
                 return runs, s, runs * ampacity_map[s]
@@ -100,7 +167,7 @@ def select_cable(min_s_vd: float, req_amps: float, ampacity_map: dict, max_singl
 def format_cable_label(runs: int, size_mm2: float, cores_desc: str, material: str) -> str:
     size_str = f"{size_mm2:g}"
     prefix = f"{runs} x " if runs > 1 else ""
-    return f"{prefix}({cores_desc} x {size_str} mm²) {material}"
+    return f"{prefix}({cores_desc} x {size_str} mm2) {material}"
 
 
 def balance_loads(
@@ -112,6 +179,7 @@ def balance_loads(
     selected_3p_inv_kw: float,
     safety_margin: float,
     off_grid_mode: bool,
+    inv_surge_factor: float = 1.5,
 ):
     meters = []
     for _, row in meters_df.iterrows():
@@ -137,6 +205,7 @@ def balance_loads(
             "Inv Total Cap kW": inv_total_cap,
             "Total Breaker Max kW": p_breaker_max * len(phases),
             "Phase kW": {p: 0.0 for p in phases},
+            "Phase Surge Delta kW": {p: 0.0 for p in phases},
             "Phase Items": {p: [] for p in phases},
             "3P Items": [],
         })
@@ -155,15 +224,19 @@ def balance_loads(
         load_phase = str(item["Load Phase"])
         qty = max(1, int(round(float(item["Qty"]))))
         power_w = float(item["Power (W)"])
+        surge = max(1.0, float(item.get("Surge", 1.0)))
         is_crit = bool(item["Critical"])
         pin_meter = str(item["Pin Meter"]) if "Pin Meter" in item and pd.notna(item["Pin Meter"]) else "Auto"
         pin_phase = str(item["Pin Phase"]) if "Pin Phase" in item and pd.notna(item["Pin Phase"]) else "Auto"
         is_pinned = (pin_meter != "Auto") or (pin_phase != "Auto")
 
+        single_unit_surge_delta_kw = (power_w * max(0.0, surge - 1.0)) / 1000.0
+
         if load_phase == "3P":
             total_kw = (qty * power_w * diversity) / 1000.0
             if total_kw <= 0:
                 continue
+            per_phase_surge_delta = single_unit_surge_delta_kw / 3.0
 
             if is_pinned:
                 if pin_phase not in ("Auto", "3P"):
@@ -194,11 +267,15 @@ def balance_loads(
                 per_p = total_kw / 3.0
                 for p in ("R", "S", "T"):
                     target_3p["Phase kW"][p] += per_p
+                    target_3p["Phase Surge Delta kW"][p] = max(
+                        target_3p["Phase Surge Delta kW"][p], per_phase_surge_delta
+                    )
                 target_3p["3P Items"].append(f"[Pinned] {app_name} ({total_kw:.2f} kW)")
             else:
                 free_loads_3p.append({
                     "Appliance": app_name,
                     "Total kW": total_kw,
+                    "PerPhaseSurgeDelta": per_phase_surge_delta,
                     "Critical": is_crit,
                 })
         else:
@@ -256,6 +333,9 @@ def balance_loads(
 
                     if chosen_m is not None and chosen_p is not None:
                         chosen_m["Phase kW"][chosen_p] += unit_kw
+                        chosen_m["Phase Surge Delta kW"][chosen_p] = max(
+                            chosen_m["Phase Surge Delta kW"][chosen_p], single_unit_surge_delta_kw
+                        )
                         chosen_m["Phase Items"][chosen_p].append(f"[Pin] {app_name}")
                         pinned_done += 1
 
@@ -268,6 +348,7 @@ def balance_loads(
                     free_units_1p.append({
                         "Appliance": app_name,
                         "Unit kW": unit_kw,
+                        "SurgeDelta": single_unit_surge_delta_kw,
                         "Critical": is_crit,
                     })
 
@@ -296,11 +377,15 @@ def balance_loads(
         target = min(candidates, key=score_3p)
         for p in ("R", "S", "T"):
             target["Phase kW"][p] += per_phase_kw
+            target["Phase Surge Delta kW"][p] = max(
+                target["Phase Surge Delta kW"][p], item["PerPhaseSurgeDelta"]
+            )
         target["3P Items"].append(f"{item['Appliance']} ({load_kw:.2f} kW)")
 
-    free_units_1p.sort(key=lambda x: (x["Critical"], x["Unit kW"]), reverse=True)
+    free_units_1p.sort(key=lambda x: (x["Critical"], x["Unit kW"] + 0.5 * x["SurgeDelta"]), reverse=True)
     for unit in free_units_1p:
         u_kw = unit["Unit kW"]
+        u_surge = unit["SurgeDelta"]
         candidates = [m for m in meters if m["ATS"]] if unit["Critical"] else meters
         if not candidates:
             candidates = meters
@@ -318,6 +403,7 @@ def balance_loads(
                 inv_phase_ov = (m["Inv Phase Cap kW"] is not None) and (new_kw > m["Inv Phase Cap kW"])
                 inv_total_ov = (m["Inv Total Cap kW"] is not None) and (new_total > m["Inv Total Cap kW"])
                 util_ratio = new_kw / m["Effective Phase Max kW"] if m["Effective Phase Max kW"] > 0 else float("inf")
+                new_peak_surge = new_kw + max(m["Phase Surge Delta kW"][p], u_surge)
 
                 if m["Phase"] == "3P":
                     sim = dict(m["Phase kW"])
@@ -326,31 +412,54 @@ def balance_loads(
                 else:
                     imb = 0.0
 
-                score = (inv_phase_ov, inv_total_ov, breaker_ov, util_ratio, imb)
+                score = (inv_phase_ov, inv_total_ov, breaker_ov, util_ratio, imb, new_peak_surge)
                 if best_score is None or score < best_score:
                     best_score = score
                     best_choice = (m, p)
 
         target_m, target_p = best_choice
         target_m["Phase kW"][target_p] += u_kw
+        target_m["Phase Surge Delta kW"][target_p] = max(target_m["Phase Surge Delta kW"][target_p], u_surge)
         target_m["Phase Items"][target_p].append(unit["Appliance"])
 
     summary_rows = []
     phase_rows = []
-    max_req_3p_inv_kw = 0.0
+    max_req_inv_kva = 0.0
+    total_backed_up_kw = 0.0
+    safe_pf = pf if pf > 0 else 1.0
+    safe_surge = inv_surge_factor if inv_surge_factor > 0 else 1.5
 
     for m in meters:
         total_kw = sum(m["Phase kW"].values())
         max_phase_kw = max(m["Phase kW"].values())
-        max_phase_amps = kw_to_amps(max_phase_kw, pf)
+        max_phase_amps = kw_to_amps(max_phase_kw, safe_pf)
         total_util = (total_kw / m["Total Breaker Max kW"] * 100.0) if m["Total Breaker Max kW"] > 0 else 0.0
+        is_backed_up = m["ATS"] or off_grid_mode
+
+        if is_backed_up:
+            total_backed_up_kw += total_kw
 
         if m["Phase"] == "3P":
             imb_pct = calc_imbalance_pct(m["Phase kW"])
             imb_display = f"{imb_pct:.1f}%"
-            req_inv_unbal = max(total_kw, max_phase_kw / phase_share_ratio) * safety_margin if phase_share_ratio > 0 else 0.0
-            if m["ATS"] or off_grid_mode:
-                max_req_3p_inv_kw = max(max_req_3p_inv_kw, req_inv_unbal)
+
+            req_steady_kva = (
+                max(total_kw, max_phase_kw / phase_share_ratio) / safe_pf * safety_margin
+                if phase_share_ratio > 0
+                else 0.0
+            )
+            worst_phase_surge_peak_kw = max(
+                m["Phase kW"][p] + m["Phase Surge Delta kW"][p] for p in ("R", "S", "T")
+            )
+            req_phase_surge_kva = (
+                (worst_phase_surge_peak_kw / (phase_share_ratio * safe_surge)) / safe_pf * safety_margin
+                if phase_share_ratio > 0
+                else 0.0
+            )
+            req_inv_unbal_kva = max(req_steady_kva, req_phase_surge_kva)
+
+            if is_backed_up:
+                max_req_inv_kva = max(max_req_inv_kva, req_inv_unbal_kva)
 
             inv_phase_exceeded = (m["Inv Phase Cap kW"] is not None) and (max_phase_kw > m["Inv Phase Cap kW"])
             inv_total_exceeded = (m["Inv Total Cap kW"] is not None) and (total_kw > m["Inv Total Cap kW"])
@@ -366,11 +475,12 @@ def balance_loads(
             else:
                 status = "OK"
 
-            min_inv_display = f"{req_inv_unbal:.2f} kW" if (m["ATS"] or off_grid_mode) else "-"
+            min_inv_display = f"{req_inv_unbal_kva:.2f} kVA" if is_backed_up else "-"
 
             for p in ("R", "S", "T"):
                 p_kw = m["Phase kW"][p]
-                p_amps = kw_to_amps(p_kw, pf)
+                p_surge_peak = p_kw + m["Phase Surge Delta kW"][p]
+                p_amps = kw_to_amps(p_kw, safe_pf)
                 p_util = (p_amps / m["Amps"] * 100.0) if m["Amps"] > 0 else 0.0
                 items_str = format_load_list(m["Phase Items"][p])
                 if m["3P Items"]:
@@ -381,6 +491,7 @@ def balance_loads(
                     "Meter": m["Meter"],
                     "Phase": p,
                     "Load (kW)": round(p_kw, 2),
+                    "Peak w/ Surge (kW)": round(p_surge_peak, 2),
                     "Current (A)": round(p_amps, 1),
                     "Breaker Limit (A)": m["Amps"],
                     "Inv Phase Cap (kW)": inv_cap_str,
@@ -389,14 +500,22 @@ def balance_loads(
                 })
         else:
             imb_display = "-"
-            min_inv_display = f"{(total_kw * safety_margin):.2f} kW" if (m["ATS"] or off_grid_mode) else "-"
-            status = "Breaker Overload" if max_phase_amps > m["Amps"] else "OK"
             p_kw = m["Phase kW"]["L"]
-            p_amps = kw_to_amps(p_kw, pf)
+            p_surge_peak = p_kw + m["Phase Surge Delta kW"]["L"]
+            req_1p_kva = max(
+                (p_kw / safe_pf) * safety_margin,
+                (p_surge_peak / (safe_pf * safe_surge)) * safety_margin,
+            )
+            if is_backed_up:
+                max_req_inv_kva = max(max_req_inv_kva, req_1p_kva)
+            min_inv_display = f"{req_1p_kva:.2f} kVA" if is_backed_up else "-"
+            status = "Breaker Overload" if max_phase_amps > m["Amps"] else "OK"
+            p_amps = kw_to_amps(p_kw, safe_pf)
             phase_rows.append({
                 "Meter": m["Meter"],
                 "Phase": "L (1P)",
                 "Load (kW)": round(p_kw, 2),
+                "Peak w/ Surge (kW)": round(p_surge_peak, 2),
                 "Current (A)": round(p_amps, 1),
                 "Breaker Limit (A)": m["Amps"],
                 "Inv Phase Cap (kW)": "-",
@@ -412,11 +531,14 @@ def balance_loads(
             "Peak Phase (A)": f"{max_phase_amps:.1f} / {m['Amps']:.0f} A",
             "Total Util (%)": round(total_util, 1),
             "Imbalance": imb_display,
-            "Min Inverter (Unbal.)": min_inv_display,
+            "Min Inverter (Unbal./Surge)": min_inv_display,
             "Status": status,
         })
 
-    return pd.DataFrame(summary_rows), pd.DataFrame(phase_rows), unassigned, max_req_3p_inv_kw
+    if total_backed_up_kw > 0:
+        max_req_inv_kva = max(max_req_inv_kva, (total_backed_up_kw / safe_pf) * safety_margin)
+
+    return pd.DataFrame(summary_rows), pd.DataFrame(phase_rows), unassigned, max_req_inv_kva
 
 
 def calc_string_voltage_bounds(
@@ -465,12 +587,14 @@ def suggest_stringing(
     if req_panels <= 0 or n_max <= 0 or num_mppts <= 0 or max_str_per_mppt <= 0:
         return 1, max(1, req_panels), False
 
+    if n_min > n_max:
+        return 1, max(1, n_max), False
+
     max_total_strings = num_mppts * max_str_per_mppt
-    effective_min = min(n_min, n_max)
     best = None
 
     for total_str in range(1, max_total_strings + 1):
-        p_per_s = max(effective_min, math.ceil(req_panels / total_str))
+        p_per_s = max(n_min, math.ceil(req_panels / total_str))
         if p_per_s > n_max:
             continue
         busiest = math.ceil(total_str / num_mppts)
@@ -552,7 +676,7 @@ def evaluate_mppt_table(
             if mppt_imp > mppt_imp_max:
                 flags.append("Imp Clipping")
                 warnings.append(
-                    f"MPPT {idx + 1}: Operating current ({mppt_imp:.1f} A) exceeds MPPT Imp limit ({mppt_imp_max:.1f} A) — minor clipping."
+                    f"MPPT {idx + 1}: Operating current ({mppt_imp:.1f} A) exceeds MPPT Imp limit ({mppt_imp_max:.1f} A) - minor clipping."
                 )
             status = "OK" if not flags else " | ".join(flags)
 
@@ -638,7 +762,7 @@ def calc_cables_and_protection(
         fuse_req_note = (
             "Mandatory (>=3 parallel strings/MPPT)"
             if max_str_on_one_mppt >= 3
-            else "Optional (<=2 strings/MPPT), good for isolation"
+            else "Optional (<=2 strings/MPPT), recommended for isolation"
         )
         prot_rows.append({
             "Device": "DC String Fuse (gPV)",
@@ -663,10 +787,17 @@ def calc_cables_and_protection(
             "Notes": f"Sized for Cold Voc = {str_voc_cold:.1f} V",
         })
 
-    if system_mode != "On-Grid (No Battery)" and backup_peak_kw > 0 and batt_voltage > 0 and inv_eff > 0:
-        batt_max_amps = (backup_peak_kw * 1000.0) / (inv_eff * batt_voltage)
+    batt_design_kw = max(backup_peak_kw, ref_inv_kw)
+    if system_mode != "On-Grid (No Battery)" and batt_design_kw > 0 and batt_voltage > 0 and inv_eff > 0:
+        batt_max_amps = (batt_design_kw * 1000.0) / (inv_eff * batt_voltage)
         batt_breaker_a = pick_standard_rating(1.25 * batt_max_amps, DC_BATT_BREAKER_RATINGS)
         batt_v_rating = 600 if batt_voltage >= 200 else 80
+
+        if batt_max_amps > 250.0 and batt_voltage < 100.0:
+            bos_notes.append(
+                f"Battery DC current ({batt_max_amps:.0f} A at {batt_voltage:g} V) is very high: "
+                "consider a High-Voltage (200V/400V) battery architecture to reduce cable size and DC losses."
+            )
 
         min_s_batt_vd = (
             (2.0 * batt_len_m * batt_max_amps * CU_RHO) / ((batt_max_vd_pct / 100.0) * batt_voltage)
@@ -692,7 +823,7 @@ def calc_cables_and_protection(
             "Location": "Between Battery Bank & Inverter",
             "Specification": f"{batt_breaker_a} A / {batt_v_rating} V DC (2-Pole)",
             "Qty": "1 pc",
-            "Notes": f"Max continuous discharge: {batt_max_amps:.1f} A",
+            "Notes": f"Sized for {batt_design_kw:.1f} kW ({batt_max_amps:.1f} A max DC)",
         })
 
     if ref_inv_kw > 0 and pf > 0:
@@ -718,7 +849,9 @@ def calc_cables_and_protection(
             )
             min_s_ac_vd = max(min_s_ac_vd_3p, min_s_ac_vd_1p)
             ac_runs, ac_size, ac_ampacity = select_cable(min_s_ac_vd, float(ac_mcb_a), ac_amp_map, max_single_size=95.0)
-            ac_actual_vd = ((math.sqrt(3) * ac_len_m * i_ac_bal * ac_rho * pf) / (ac_runs * ac_size)) / 400.0 * 100.0
+            vd_3p_bal = ((math.sqrt(3) * ac_len_m * i_ac_bal * ac_rho * pf) / (ac_runs * ac_size)) / 400.0 * 100.0
+            vd_1p_unbal = ((2.0 * ac_len_m * i_ac_unbal * ac_rho * pf) / (ac_runs * ac_size)) / 230.0 * 100.0
+            ac_actual_vd = max(vd_3p_bal, vd_1p_unbal)
 
             poles_str = "4P (3P+N)"
             cores_desc = "5"
@@ -764,7 +897,7 @@ def calc_cables_and_protection(
         prot_rows.append({
             "Device": "AC RCD (Inverter Feeder)",
             "Location": "Grid / Inverter AC Side",
-            "Specification": f"{rcd_spec_a} A / 100–300 mA / Type A ({poles_str})",
+            "Specification": f"{rcd_spec_a} A / 100-300 mA / Type A ({poles_str})",
             "Qty": "1 pc",
             "Notes": "Higher sensitivity avoids PV leakage nuisance trips (Type B if no internal 6mA RCMU)",
         })
@@ -780,7 +913,7 @@ def calc_cables_and_protection(
         prot_rows.append({
             "Device": f"AC SPD ({spd_class})",
             "Location": "Main AC Distribution Panel",
-            "Specification": f"Uc = 275–320 V AC / In >= 20 kA ({poles_str})",
+            "Specification": f"Uc = 275-320 V AC / In >= 20 kA ({poles_str})",
             "Qty": "1 pc",
             "Notes": "Install with short PE grounding lead (<= 0.5 m)",
         })
@@ -808,25 +941,26 @@ def build_excel_report(
         "Protection (BoS)": prot_df,
     }
 
+    header_fill = PatternFill(start_color="1B365D", end_color="1B365D", fill_type="solid")
+    header_font = Font(color="FFFFFF", bold=True)
+
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
         for sheet_name, df in sheets.items():
             safe_name = sheet_name[:31]
-            if df is None or df.empty:
-                pd.DataFrame({"Info": ["No data"]}).to_excel(writer, sheet_name=safe_name, index=False)
-            else:
-                df.to_excel(writer, sheet_name=safe_name, index=False)
+            out_df = pd.DataFrame({"Info": ["No data"]}) if (df is None or df.empty) else df
+            out_df.to_excel(writer, sheet_name=safe_name, index=False)
+
+            ws = writer.sheets[safe_name]
+            ws.freeze_panes = "A2"
+            for col_idx, col_name in enumerate(out_df.columns, start=1):
+                cell = ws.cell(row=1, column=col_idx)
+                cell.fill = header_fill
+                cell.font = header_font
+                cell.alignment = Alignment(horizontal="center", vertical="center")
+                max_len = max(
+                    [len(str(col_name))] + [len(str(v)) for v in out_df[col_name].tolist()]
+                )
+                ws.column_dimensions[get_column_letter(col_idx)].width = min(max_len + 4, 48)
 
     output.seek(0)
     return output.getvalue()
-
-
-STANDARD_INVERTER_KW = [3, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60, 80, 100]
-
-
-def pick_standard_inverter_kw(required_kw: float) -> float:
-    if required_kw <= 0:
-        return 0.0
-    for rating in STANDARD_INVERTER_KW:
-        if rating >= required_kw:
-            return float(rating)
-    return float(math.ceil(required_kw / 10.0) * 10)

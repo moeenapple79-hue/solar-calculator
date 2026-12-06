@@ -1,3 +1,5 @@
+import hashlib
+import json
 import math
 from pathlib import Path
 import pandas as pd
@@ -11,6 +13,7 @@ from engine import (
     evaluate_mppt_table,
     get_default_meters_for_template,
     load_catalog_data,
+    match_auto_inverter_mppt,
     pick_standard_inverter_kw,
     suggest_stringing,
 )
@@ -20,49 +23,80 @@ st.set_page_config(page_title="Solar PV, Battery & Proposal Generator", layout="
 
 DEFAULT_TEMPLATE_KEY = "standard_house"
 FIXED_FONT_NAME = "Tahoma"
-FIXED_PROPOSAL_TITLE = "Technical Proposal"
 FIXED_PROPOSAL_SUBTITLE_EN = "TECHNICAL PROPOSAL"
-FIXED_PROVIDER_COMPANY = "Payesh Energy Mabna Co."
-FIXED_PROVIDER_BRAND = "Energy Storage Brand: RAIMAX"
 FIXED_PROVIDER_WEBSITE = "www.payesh.energy"
 FIXED_PROVIDER_EMAIL = "info@payesh.energy"
 FIXED_PROVIDER_PHONE = "+98 21 91 07 0148"
 
 INV_RATIO_PROFILES = {
     "1x Inverter (Emergency)": 1.0,
+    "1.5x Inverter (Cautious)": 1.5,
     "2x Inverter (Standard)": 2.0,
     "3x Inverter (Heavy User)": 3.0,
     "Energy & C-Rate Only (No Inv. Lock)": 0.0,
 }
 
-STANDARD_INVERTER_STEPS_KW = [3.0, 5.0, 6.0, 8.0, 10.0, 12.0, 15.0, 20.0, 25.0, 30.0, 40.0, 50.0]
-
-
-def _pick_inverter_kw_round_up(target_kw: float) -> float:
-    if target_kw <= 0:
-        return 0.0
-    std_kw = float(pick_standard_inverter_kw(target_kw))
-    if std_kw + 1e-9 >= target_kw:
-        return std_kw
-    for step_kw in STANDARD_INVERTER_STEPS_KW:
-        if step_kw + 1e-9 >= target_kw:
-            return float(step_kw)
-    return float(math.ceil(target_kw))
+LOAD_COLUMNS = [
+    "Select",
+    "Appliance",
+    "Category",
+    "Load Phase",
+    "Qty",
+    "Power (W)",
+    "Hours/Day",
+    "Backup Max Hours",
+    "Surge",
+    "Critical",
+    "Pin Meter",
+    "Pin Phase",
+]
 
 
 def _is_excluded_chiller(name: str) -> bool:
-    s = str(name).lower()
-    return "chiller" in s
+    return "chiller" in str(name).lower()
 
 
 def _prepare_loads_df(df: pd.DataFrame) -> pd.DataFrame:
     out = df.copy()
     if out.empty:
-        return pd.DataFrame(columns=[
-            "Select", "Appliance", "Category", "Load Phase", "Qty",
-            "Power (W)", "Hours/Day", "Backup Max Hours", "Surge",
-            "Critical", "Pin Meter", "Pin Phase"
-        ])
+        return pd.DataFrame(columns=LOAD_COLUMNS)
+
+    if "Select" not in out.columns:
+        out["Select"] = True
+    out["Select"] = out["Select"].fillna(False).astype(bool)
+
+    if "Appliance" not in out.columns:
+        out["Appliance"] = ""
+    out["Appliance"] = out["Appliance"].fillna("").astype(str)
+
+    if "Category" not in out.columns:
+        out["Category"] = "Other"
+    out["Category"] = out["Category"].fillna("Other").astype(str)
+
+    if "Load Phase" not in out.columns:
+        out["Load Phase"] = "1P"
+    out["Load Phase"] = out["Load Phase"].fillna("1P").astype(str)
+
+    if "Qty" not in out.columns:
+        out["Qty"] = 1.0
+    out["Qty"] = out["Qty"].fillna(1.0).astype(float)
+
+    if "Power (W)" not in out.columns:
+        out["Power (W)"] = 0.0
+    out["Power (W)"] = out["Power (W)"].fillna(0.0).astype(float)
+
+    if "Hours/Day" not in out.columns:
+        out["Hours/Day"] = 0.0
+    out["Hours/Day"] = out["Hours/Day"].fillna(0.0).astype(float)
+
+    if "Backup Max Hours" not in out.columns:
+        out["Backup Max Hours"] = 0.0
+    out["Backup Max Hours"] = out["Backup Max Hours"].fillna(0.0).astype(float)
+
+    if "Surge" not in out.columns:
+        out["Surge"] = 1.0
+    out["Surge"] = out["Surge"].fillna(1.0).astype(float)
+
     if "Critical" not in out.columns:
         out["Critical"] = out.apply(
             lambda r: False if _is_excluded_chiller(r.get("Appliance", "")) else True,
@@ -71,32 +105,29 @@ def _prepare_loads_df(df: pd.DataFrame) -> pd.DataFrame:
     else:
         out["Critical"] = out["Critical"].fillna(False).astype(bool)
 
-    if "Backup Max Hours" not in out.columns:
-        out["Backup Max Hours"] = 0.0
-    out["Backup Max Hours"] = out["Backup Max Hours"].fillna(0.0).astype(float)
-
     if "Pin Meter" not in out.columns:
         out["Pin Meter"] = "Auto"
+    out["Pin Meter"] = out["Pin Meter"].fillna("Auto").astype(str)
+
     if "Pin Phase" not in out.columns:
         out["Pin Phase"] = "Auto"
-    return out
+    out["Pin Phase"] = out["Pin Phase"].fillna("Auto").astype(str)
+
+    return out[LOAD_COLUMNS].reset_index(drop=True)
 
 
 def _meters_for_template(tpl_key: str) -> pd.DataFrame:
-    if tpl_key == "standard_house":
-        return pd.DataFrame([
-            {"Meter": "Meter 1 (Main)", "Phase": "1P", "Amps": 32, "ATS": True},
-        ])
-    if tpl_key == "villa":
-        return pd.DataFrame([
-            {"Meter": "Meter 1", "Phase": "3P", "Amps": 40, "ATS": True},
-            {"Meter": "Meter 2", "Phase": "1P", "Amps": 25, "ATS": True},
-            {"Meter": "Meter 3", "Phase": "1P", "Amps": 25, "ATS": False},
-        ])
-    fallback_df = get_default_meters_for_template(tpl_key)
-    return fallback_df.copy() if fallback_df is not None and not fallback_df.empty else pd.DataFrame([
-        {"Meter": "Meter 1", "Phase": "1P", "Amps": 32, "ATS": True},
+    df = get_default_meters_for_template(tpl_key)
+    if df is not None and not df.empty:
+        return df.copy().reset_index(drop=True)
+    return pd.DataFrame([
+        {"Meter": "Meter 1 (Main)", "Phase": "1P", "Amps": 32, "ATS": True},
     ])
+
+
+def _fingerprint(payload: dict) -> str:
+    raw = json.dumps(payload, sort_keys=True, default=str).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:16]
 
 
 CATALOG_PATH = Path(__file__).parent / "data" / "catalog.json"
@@ -128,14 +159,15 @@ if "selected_tpl_key" not in st.session_state:
 
 initial_tpl_apps = building_templates.get(initial_tpl_key, {}).get("appliances", [])
 
-if "loads_df" not in st.session_state:
+# Immutable base DataFrames passed to st.data_editor (never overwritten on normal reruns)
+if "loads_base_df" not in st.session_state:
     if initial_tpl_apps:
-        st.session_state["loads_df"] = _prepare_loads_df(pd.DataFrame(initial_tpl_apps))
+        st.session_state["loads_base_df"] = _prepare_loads_df(pd.DataFrame(initial_tpl_apps))
     else:
-        st.session_state["loads_df"] = default_appliances_df.copy()
+        st.session_state["loads_base_df"] = default_appliances_df.copy()
 
-if "meters_df" not in st.session_state:
-    st.session_state["meters_df"] = _meters_for_template(initial_tpl_key)
+if "meters_base_df" not in st.session_state:
+    st.session_state["meters_base_df"] = _meters_for_template(initial_tpl_key)
 
 if "loads_editor_ver" not in st.session_state:
     st.session_state["loads_editor_ver"] = 0
@@ -147,10 +179,10 @@ def _on_template_change():
     tpl_key = st.session_state.get("selected_tpl_key", initial_tpl_key)
     tpl_apps = building_templates.get(tpl_key, {}).get("appliances", [])
     if tpl_apps:
-        st.session_state["loads_df"] = _prepare_loads_df(pd.DataFrame(tpl_apps))
+        st.session_state["loads_base_df"] = _prepare_loads_df(pd.DataFrame(tpl_apps))
     elif not default_appliances_df.empty:
-        st.session_state["loads_df"] = default_appliances_df.copy()
-    st.session_state["meters_df"] = _meters_for_template(tpl_key)
+        st.session_state["loads_base_df"] = default_appliances_df.copy()
+    st.session_state["meters_base_df"] = _meters_for_template(tpl_key)
     st.session_state["loads_editor_ver"] += 1
     st.session_state["meters_editor_ver"] += 1
 
@@ -158,14 +190,8 @@ def _on_template_change():
 st.title("Solar PV, Inverter, Battery & Proposal Generator")
 
 # Fixed engineering & site constants
-night_load_share_pct = 45.0
-grid_assist_kw = 3.0
-grid_assist_hours = 2.0
-check_all_active_peak = True
 cell_temp_rise = 28.0
-mount_type = "Flat Roof (Tilted Rows)"
 area_factor = 1.85
-avail_roof_m2 = 0.0
 soiling = 0.93
 temp_factor = 0.88
 cloud_factor = 0.95
@@ -181,14 +207,12 @@ monthly_bill_kwh = 0.0
 
 # Sizing defaults
 storage_hours = 12.0
-autonomy_days = storage_hours / 24.0
 dod = 0.85
 batt_eff = 0.95
 batt_voltage = 51.2
-pack_kwh = 5.12
 max_c_rate = 0.5
-per_module_discharge_kw = pack_kwh * max_c_rate
 batt_len_m = 3.0
+batt_sizing_mode = "Auto Max (Energy + C-Rate + Inv. Ratio)"
 inv_ratio_profile = "2x Inverter (Standard)"
 inv_ratio_mult = 2.0
 
@@ -207,15 +231,23 @@ with st.sidebar:
                 value=12.0,
                 step=1.0,
                 key="storage_hours_input",
-                help="Duration without solar generation or grid power where battery supplies critical loads.",
+                help="Duration without solar generation or grid power where battery supplies backed-up loads.",
             )
-            autonomy_days = storage_hours / 24.0
 
+            batt_sizing_mode = st.selectbox(
+                "Battery Sizing Method",
+                [
+                    "Auto Max (Energy + C-Rate + Inv. Ratio)",
+                    "Direct Inverter Ratio Package (1x / 1.5x / 2x / 3x)",
+                ],
+                index=0,
+                help="Auto Max picks the largest of Energy, C-Rate, and Inverter Ratio. Direct Package sizes directly by the chosen Inverter Ratio (while showing actual backup hours).",
+            )
             inv_ratio_profile = st.selectbox(
                 "Battery-to-Inverter Sizing Rule",
                 list(INV_RATIO_PROFILES.keys()),
-                index=1,
-                help="Total battery capacity relative to inverter rating: 1x Inverter, 2x Inverter, or 3x Inverter.",
+                index=2,
+                help="Total battery capacity relative to inverter rating: 1x, 1.5x, 2x, or 3x Inverter.",
             )
             inv_ratio_mult = INV_RATIO_PROFILES[inv_ratio_profile]
 
@@ -233,14 +265,16 @@ with st.sidebar:
                 index=v_idx,
                 key=f"batt_v_{batt_preset_name}",
             )
-            pack_kwh = float(b_pre.get("module_kwh", 5.12))
-            max_c_rate = float(b_pre.get("max_c_rate", 0.5))
-            if "max_discharge_kw" in b_pre and float(b_pre["max_discharge_kw"]) > 0:
-                per_module_discharge_kw = float(b_pre["max_discharge_kw"])
-            else:
-                per_module_discharge_kw = pack_kwh * max_c_rate
-
-            batt_len_m = st.number_input("Battery Cable Length — One-Way (m)", min_value=0.5, value=3.0, step=0.5)
+            max_c_rate = st.number_input(
+                "Battery Max Continuous C-Rate",
+                min_value=0.2,
+                max_value=2.0,
+                value=float(b_pre.get("max_c_rate", 0.5)),
+                step=0.1,
+                key=f"batt_c_{batt_preset_name}",
+                help="Continuous discharge C-rate limit (e.g., 0.5C for LV LiFePO4, 0.8C-1.0C for HV LiFePO4).",
+            )
+            batt_len_m = st.number_input("Battery Cable Length - One-Way (m)", min_value=0.5, value=3.0, step=0.5)
 
     with st.expander("2. PV Panel, Site Temp & Roof", expanded=False):
         panel_preset_name = st.selectbox("PV Panel Preset", list(panel_map.keys()), index=0)
@@ -285,23 +319,47 @@ with st.sidebar:
 
         max_phase_share_pct = float(i_pre.get("phase_share_pct", 50.0))
         selected_3p_inv_kw = st.number_input(
-            "Fixed 3P Inverter Rating (kW, 0 = Auto)",
+            "Fixed Inverter Rating (kW, 0 = Auto)",
             min_value=0.0,
             value=float(i_pre.get("rated_kw", 0.0)),
             step=1.0,
             key=f"inv_kw_{inv_preset_name}",
         )
-        inv_vdc_max = float(i_pre.get("vdc_max", 1000.0))
-        mppt_vmin = float(i_pre.get("mppt_vmin", 200.0))
-        mppt_vmax = float(i_pre.get("mppt_vmax", 850.0))
-        num_mppts = int(i_pre.get("num_mppts", 2))
-        max_str_per_mppt = int(i_pre.get("max_str_per_mppt", 2))
-        mppt_imp_max = float(i_pre.get("imp_max", 26.0))
-        mppt_isc_max = float(i_pre.get("isc_max", 34.0))
+        inv_surge_factor = st.number_input(
+            "Inverter Safe Surge Factor (x Rated)",
+            min_value=1.1,
+            max_value=2.5,
+            value=float(i_pre.get("surge_factor", 1.5)),
+            step=0.1,
+            key=f"inv_surge_{inv_preset_name}",
+            help="Safe short-term overload factor for motor starting without tripping (typically 1.5x for hybrid inverters).",
+        )
+        max_dc_ac_ratio = st.number_input(
+            "Max PV DC/AC Ratio",
+            min_value=1.00,
+            max_value=1.60,
+            value=float(i_pre.get("max_dc_ac_ratio", 1.25)),
+            step=0.05,
+            key=f"inv_dcac_{inv_preset_name}",
+            help="Maximum allowed PV array kWp divided by Inverter kW to prevent heavy clipping (typically 1.20-1.25).",
+        )
+        check_all_active_peak = st.checkbox(
+            "Enforce Full Connected Load Peak Check",
+            value=True,
+            help="Ensures the inverter can handle all selected appliances running simultaneously (running_kw / PF).",
+        )
+
+        preset_vdc_max = float(i_pre.get("vdc_max", 1000.0))
+        preset_mppt_vmin = float(i_pre.get("mppt_vmin", 200.0))
+        preset_mppt_vmax = float(i_pre.get("mppt_vmax", 850.0))
+        preset_num_mppts = int(i_pre.get("num_mppts", 2))
+        preset_max_str_per_mppt = int(i_pre.get("max_str_per_mppt", 2))
+        preset_mppt_imp_max = float(i_pre.get("imp_max", 26.0))
+        preset_mppt_isc_max = float(i_pre.get("isc_max", 34.0))
 
     with st.expander("4. Cabling & Key Factors", expanded=False):
-        dc_len_m = st.number_input("DC String Length — One-Way (m)", min_value=1.0, value=20.0, step=1.0)
-        ac_len_m = st.number_input("AC Output Length — One-Way (m)", min_value=1.0, value=15.0, step=1.0)
+        dc_len_m = st.number_input("DC String Length - One-Way (m)", min_value=1.0, value=20.0, step=1.0)
+        ac_len_m = st.number_input("AC Output Length - One-Way (m)", min_value=1.0, value=15.0, step=1.0)
         psh = st.number_input("Peak Sun Hours (PSH)", min_value=2.0, max_value=8.0, value=5.0, step=0.1)
         diversity = st.number_input("Diversity Factor", min_value=0.30, max_value=1.00, value=0.75, step=0.05)
         pf = st.number_input("Power Factor (cos phi)", min_value=0.75, max_value=1.00, value=0.90, step=0.01)
@@ -328,18 +386,21 @@ with tab_loads:
         format_func=lambda k: tpl_labels.get(k, k),
         on_change=_on_template_change,
     )
-    st.caption("Backup Max Hours: 0 = uses Night/Outage Backup Duration; set a number (e.g. 4h) to cap that load's backup runtime.")
+    st.caption(
+        "Backup Max Hours: 0 = uses Night/Outage Backup Duration; set a number (e.g. 4h) to cap that load's backup runtime."
+    )
 
     col_loads, col_meters = st.columns([1.9, 1.0])
 
     with col_meters:
         st.subheader("Meters & ATS Setup")
         edited_meters = st.data_editor(
-            st.session_state["meters_df"],
+            st.session_state["meters_base_df"],
             key=f"meters_editor_{st.session_state['meters_editor_ver']}",
             num_rows="dynamic",
             use_container_width=True,
             column_config={
+                "Meter": st.column_config.TextColumn("Meter"),
                 "Phase": st.column_config.SelectboxColumn("Phase", options=["1P", "3P"]),
                 "Amps": st.column_config.NumberColumn("Amps", min_value=10, step=5),
                 "ATS": st.column_config.CheckboxColumn("ATS"),
@@ -347,6 +408,8 @@ with tab_loads:
         )
 
     meters_clean = edited_meters.dropna(subset=["Meter"]).copy()
+    meters_clean["Meter"] = meters_clean["Meter"].astype(str).str.strip()
+    meters_clean = meters_clean[meters_clean["Meter"] != ""].copy()
     meters_clean["Phase"] = meters_clean["Phase"].fillna("1P").astype(str)
     meters_clean["Amps"] = meters_clean["Amps"].fillna(25).astype(float)
     meters_clean["ATS"] = meters_clean["ATS"].fillna(False).astype(bool)
@@ -356,11 +419,31 @@ with tab_loads:
 
     with col_loads:
         st.subheader("Appliances & Pin/Lock Loads")
+        edited_loads = st.data_editor(
+            st.session_state["loads_base_df"],
+            key=f"loads_editor_{st.session_state['loads_editor_ver']}",
+            num_rows="dynamic",
+            use_container_width=True,
+            column_config={
+                "Select": st.column_config.CheckboxColumn("Select"),
+                "Appliance": st.column_config.TextColumn("Appliance"),
+                "Category": st.column_config.TextColumn("Category"),
+                "Load Phase": st.column_config.SelectboxColumn("Phase", options=["1P", "3P"]),
+                "Qty": st.column_config.NumberColumn("Qty", min_value=1, step=1),
+                "Power (W)": st.column_config.NumberColumn("Power (W)", min_value=0, step=50),
+                "Hours/Day": st.column_config.NumberColumn("Hours/Day", min_value=0.0, max_value=24.0, step=0.5),
+                "Backup Max Hours": st.column_config.NumberColumn("Backup Max Hours (0=Auto)", min_value=0.0, max_value=72.0, step=0.5),
+                "Surge": st.column_config.NumberColumn("Surge", min_value=1.0, max_value=6.0, step=0.5),
+                "Critical": st.column_config.CheckboxColumn("Critical (ATS)"),
+                "Pin Meter": st.column_config.SelectboxColumn("Pin Meter", options=meter_choices),
+                "Pin Phase": st.column_config.SelectboxColumn("Pin Phase", options=phase_choices),
+            },
+        )
 
         with st.expander("Quick Add Load", expanded=False):
             with st.form("quick_add_load_form", clear_on_submit=True):
                 q1, q2, q3, q4 = st.columns([2.0, 1.0, 1.0, 1.0])
-                new_app_name = q1.text_input("Appliance", placeholder="e.g. AC Unit or Water Pump")
+                new_app_name = q1.text_input("Appliance", placeholder="e.g. Elevator 10kW or Split AC")
                 new_app_cat = q2.selectbox("Category", ["Building", "Rooms", "Outdoor", "Pool", "Parking", "HVAC", "Other"])
                 new_app_phase = q3.selectbox("Phase", ["1P", "3P"])
                 new_app_qty = q4.number_input("Qty", min_value=1, value=1, step=1)
@@ -387,53 +470,19 @@ with tab_loads:
                         "Pin Meter": "Auto",
                         "Pin Phase": "Auto",
                     }
-                    base_df = st.session_state["loads_df"].copy()
-                    st.session_state["loads_df"] = pd.concat([base_df, pd.DataFrame([new_row])], ignore_index=True)
+                    # Preserve all live edits from both editors before mutating base DataFrames
+                    current_loads = _prepare_loads_df(edited_loads)
+                    st.session_state["loads_base_df"] = pd.concat(
+                        [current_loads, pd.DataFrame([new_row])], ignore_index=True
+                    )
+                    st.session_state["meters_base_df"] = edited_meters.copy().reset_index(drop=True)
                     st.session_state["loads_editor_ver"] += 1
+                    st.session_state["meters_editor_ver"] += 1
                     st.rerun()
 
-        edited_loads = st.data_editor(
-            st.session_state["loads_df"],
-            key=f"loads_editor_{st.session_state['loads_editor_ver']}",
-            num_rows="dynamic",
-            use_container_width=True,
-            column_config={
-                "Select": st.column_config.CheckboxColumn("Select"),
-                "Appliance": st.column_config.TextColumn("Appliance"),
-                "Category": st.column_config.TextColumn("Category"),
-                "Load Phase": st.column_config.SelectboxColumn("Phase", options=["1P", "3P"]),
-                "Qty": st.column_config.NumberColumn("Qty", min_value=1, step=1),
-                "Power (W)": st.column_config.NumberColumn("Power (W)", min_value=0, step=50),
-                "Hours/Day": st.column_config.NumberColumn("Hours/Day", min_value=0.0, max_value=24.0, step=0.5),
-                "Backup Max Hours": st.column_config.NumberColumn("Backup Max Hours (0=Auto)", min_value=0.0, max_value=72.0, step=0.5),
-                "Surge": st.column_config.NumberColumn("Surge", min_value=1.0, max_value=6.0, step=0.5),
-                "Critical": st.column_config.CheckboxColumn("Critical (ATS)"),
-                "Pin Meter": st.column_config.SelectboxColumn("Pin Meter", options=meter_choices),
-                "Pin Phase": st.column_config.SelectboxColumn("Pin Phase", options=phase_choices),
-            },
-        )
-        st.session_state["loads_df"] = edited_loads.copy()
-
-loads_clean = edited_loads.dropna(subset=["Appliance"]).copy()
-loads_clean["Select"] = loads_clean["Select"].fillna(False).astype(bool)
-loads_clean["Load Phase"] = loads_clean["Load Phase"].fillna("1P").astype(str)
-loads_clean["Qty"] = loads_clean["Qty"].fillna(1).astype(float)
-loads_clean["Power (W)"] = loads_clean["Power (W)"].fillna(0).astype(float)
-loads_clean["Hours/Day"] = loads_clean["Hours/Day"].fillna(0).astype(float)
-
-if "Backup Max Hours" not in loads_clean.columns:
-    loads_clean["Backup Max Hours"] = 0.0
-loads_clean["Backup Max Hours"] = loads_clean["Backup Max Hours"].fillna(0.0).astype(float)
-
-loads_clean["Surge"] = loads_clean["Surge"].fillna(1.0).astype(float)
-loads_clean["Critical"] = loads_clean["Critical"].fillna(False).astype(bool)
-
-if "Pin Meter" not in loads_clean.columns:
-    loads_clean["Pin Meter"] = "Auto"
-if "Pin Phase" not in loads_clean.columns:
-    loads_clean["Pin Phase"] = "Auto"
-loads_clean["Pin Meter"] = loads_clean["Pin Meter"].fillna("Auto").astype(str)
-loads_clean["Pin Phase"] = loads_clean["Pin Phase"].fillna("Auto").astype(str)
+# -------------------- CLEAN & NORMALIZE LIVE LOADS --------------------
+loads_clean = _prepare_loads_df(edited_loads)
+loads_clean = loads_clean[loads_clean["Appliance"].str.strip() != ""].copy()
 
 active = loads_clean[loads_clean["Select"]].copy()
 excluded_df = loads_clean[~loads_clean["Select"]].copy()
@@ -458,7 +507,16 @@ req_panels = math.ceil((pv_kwp * 1000.0) / panel_watt) if (pv_kwp > 0 and panel_
 off_grid_mode = system_mode == "Off-Grid (All Loads)"
 phase_share_ratio = max_phase_share_pct / 100.0
 
-summary_df, phase_df, unassigned, max_req_3p_inv_kw = balance_loads(
+if ac_phase_override == "3P (400V)":
+    ac_is_3p = True
+elif ac_phase_override == "1P (230V)":
+    ac_is_3p = False
+else:
+    ats_3p = not meters_clean[(meters_clean["Phase"] == "3P") & (meters_clean["ATS"])].empty
+    any_3p = not meters_clean[meters_clean["Phase"] == "3P"].empty
+    ac_is_3p = ats_3p if system_mode == "Hybrid (Backup Critical Loads)" else any_3p
+
+summary_df, phase_df, unassigned, max_req_meter_inv_kva = balance_loads(
     loads_clean,
     meters_clean,
     diversity,
@@ -467,50 +525,64 @@ summary_df, phase_df, unassigned, max_req_3p_inv_kw = balance_loads(
     selected_3p_inv_kw,
     safety_margin,
     off_grid_mode,
+    inv_surge_factor=inv_surge_factor,
 )
 
-inv_surge_factor = 2.0
-min_effective_share = 0.55
-min_pv_to_inv_ratio = 1.60
-
+# -------------------- UNIFIED INVERTER SIZING (kVA / Nameplate kW) --------------------
+safe_pf = pf if pf > 0 else 1.0
 motor_loads_df = active[active["Surge"] > 1.5].copy() if not active.empty else pd.DataFrame()
 max_motor_surge_kw = (
-    (motor_loads_df["Qty"] * motor_loads_df["Power (W)"] * motor_loads_df["Surge"]).max() / 1000.0
+    (motor_loads_df["Power (W)"] * motor_loads_df["Surge"]).max() / 1000.0
     if not motor_loads_df.empty
     else 0.0
 )
-min_inv_kw_from_motor_surge = (
-    (max_motor_surge_kw / inv_surge_factor) * safety_margin
+
+req_inv_cont_kva = (effective_kw / safe_pf) * safety_margin
+req_inv_full_peak_kva = (running_kw / safe_pf) if check_all_active_peak else 0.0
+req_inv_sys_surge_kva = (peak_surge_kw / (safe_pf * inv_surge_factor)) * safety_margin
+req_inv_motor_surge_kva = (
+    (max_motor_surge_kw / (safe_pf * inv_surge_factor)) * safety_margin
     if max_motor_surge_kw > 0
     else 0.0
 )
+req_inv_pv_kva = (pv_kwp / max_dc_ac_ratio) if (pv_kwp > 0 and max_dc_ac_ratio > 0) else 0.0
 
-practical_active_kw = max(effective_kw, running_kw * min_effective_share)
-pv_driven_min_inv_kw = (pv_kwp / min_pv_to_inv_ratio) if (pv_kwp > 0 and min_pv_to_inv_ratio > 0) else 0.0
+inv_criteria = {
+    "Diversified Continuous Load": req_inv_cont_kva,
+    "Full Connected Peak Floor": req_inv_full_peak_kva,
+    f"System Surge Peak ({inv_surge_factor:g}x)": req_inv_sys_surge_kva,
+    f"Heavy Motor Starting ({max_motor_surge_kw:.1f} kW peak)": req_inv_motor_surge_kva,
+    "3-Phase Unbalance / Per-Phase Surge": max_req_meter_inv_kva,
+    f"PV Array DC/AC Headroom (<= {max_dc_ac_ratio:.2f})": req_inv_pv_kva,
+}
 
-base_inv_kva = max(
-    practical_active_kw / pf if pf > 0 else practical_active_kw,
-    peak_surge_kw / inv_surge_factor,
-    min_inv_kw_from_motor_surge / pf if pf > 0 else min_inv_kw_from_motor_surge,
-    pv_driven_min_inv_kw / pf if pf > 0 else pv_driven_min_inv_kw,
-) * safety_margin
+best_criterion_label, rec_inv_kva = max(inv_criteria.items(), key=lambda kv: kv[1])
+proposed_inv_kw = (
+    selected_3p_inv_kw
+    if selected_3p_inv_kw > 0
+    else pick_standard_inverter_kw(rec_inv_kva)
+)
 
-rec_inv_kva = max(base_inv_kva, max_req_3p_inv_kw / pf if pf > 0 else max_req_3p_inv_kw)
-ref_inv_kw = selected_3p_inv_kw if selected_3p_inv_kw > 0 else (rec_inv_kva * pf)
-proposed_inv_kw = selected_3p_inv_kw if selected_3p_inv_kw > 0 else _pick_inverter_kw_round_up(ref_inv_kw)
-
+# Auto-match MPPT limits when inverter rating is Auto (0)
 if selected_3p_inv_kw > 0:
-    inv_sizing_driver = f"Fixed User/Preset Rating ({selected_3p_inv_kw:g} kW)"
-elif (max_req_3p_inv_kw / pf if pf > 0 else max_req_3p_inv_kw) >= base_inv_kva and max_req_3p_inv_kw > 0:
-    inv_sizing_driver = "3-Phase Load Imbalance Limit"
-elif min_inv_kw_from_motor_surge > 0 and (min_inv_kw_from_motor_surge / pf) >= ((peak_surge_kw / inv_surge_factor) * safety_margin):
-    inv_sizing_driver = f"Heavy Motor Starting Surge ({max_motor_surge_kw:.1f} kW peak)"
-elif (peak_surge_kw / inv_surge_factor) > (practical_active_kw / pf if pf > 0 else practical_active_kw):
-    inv_sizing_driver = "System Surge Peak (2x Overload)"
-elif pv_driven_min_inv_kw > practical_active_kw:
-    inv_sizing_driver = f"PV Array Headroom (PV / {min_pv_to_inv_ratio:.2f})"
+    inv_vdc_max = preset_vdc_max
+    mppt_vmin = preset_mppt_vmin
+    mppt_vmax = preset_mppt_vmax
+    num_mppts = preset_num_mppts
+    max_str_per_mppt = preset_max_str_per_mppt
+    mppt_imp_max = preset_mppt_imp_max
+    mppt_isc_max = preset_mppt_isc_max
+    mppt_spec_note = f"Fixed preset MPPT limits ({inv_preset_name})"
 else:
-    inv_sizing_driver = "Simultaneous / Diversified Load"
+    matched_inv = match_auto_inverter_mppt(proposed_inv_kw, inverter_presets, ac_is_3p=ac_is_3p)
+    inv_vdc_max = float(matched_inv["vdc_max"])
+    mppt_vmin = float(matched_inv["mppt_vmin"])
+    mppt_vmax = float(matched_inv["mppt_vmax"])
+    num_mppts = int(matched_inv["num_mppts"])
+    max_str_per_mppt = int(matched_inv["max_str_per_mppt"])
+    mppt_imp_max = float(matched_inv["imp_max"])
+    mppt_isc_max = float(matched_inv["isc_max"])
+    mppt_spec_note = str(matched_inv.get("_matched_label", "Auto MPPT limits"))
 
 v_bounds = calc_string_voltage_bounds(
     panel_voc,
@@ -537,25 +609,82 @@ auto_strings, auto_p_per_s, feasible = suggest_stringing(
     mppt_isc_max,
 )
 
+# Post-stringing DC/AC headroom check in Auto mode
+auto_installed_pv_kwp = (auto_strings * auto_p_per_s * panel_watt / 1000.0) if req_panels > 0 else 0.0
+if selected_3p_inv_kw == 0 and auto_installed_pv_kwp > 0 and max_dc_ac_ratio > 0:
+    post_pv_req_kva = auto_installed_pv_kwp / max_dc_ac_ratio
+    if post_pv_req_kva > proposed_inv_kw + 1e-9:
+        inv_criteria[f"Installed PV DC/AC Headroom (<= {max_dc_ac_ratio:.2f})"] = post_pv_req_kva
+        best_criterion_label, rec_inv_kva = max(inv_criteria.items(), key=lambda kv: kv[1])
+        proposed_inv_kw = pick_standard_inverter_kw(rec_inv_kva)
+        matched_inv = match_auto_inverter_mppt(proposed_inv_kw, inverter_presets, ac_is_3p=ac_is_3p)
+        inv_vdc_max = float(matched_inv["vdc_max"])
+        mppt_vmin = float(matched_inv["mppt_vmin"])
+        mppt_vmax = float(matched_inv["mppt_vmax"])
+        num_mppts = int(matched_inv["num_mppts"])
+        max_str_per_mppt = int(matched_inv["max_str_per_mppt"])
+        mppt_imp_max = float(matched_inv["imp_max"])
+        mppt_isc_max = float(matched_inv["isc_max"])
+        mppt_spec_note = str(matched_inv.get("_matched_label", "Auto MPPT limits"))
+        v_bounds = calc_string_voltage_bounds(
+            panel_voc,
+            panel_vmp,
+            beta_voc,
+            beta_vmp,
+            t_amb_min,
+            t_amb_max,
+            cell_temp_rise,
+            inv_vdc_max,
+            mppt_vmin,
+            mppt_vmax,
+        )
+        auto_strings, auto_p_per_s, feasible = suggest_stringing(
+            req_panels,
+            v_bounds["n_min_vmp"],
+            v_bounds["n_max_voc"],
+            int(num_mppts),
+            int(max_str_per_mppt),
+            panel_imp,
+            panel_isc,
+            mppt_imp_max,
+            mppt_isc_max,
+        )
+
+inv_sizing_driver = (
+    f"Fixed User/Preset Rating ({selected_3p_inv_kw:g} kW)"
+    if selected_3p_inv_kw > 0
+    else best_criterion_label
+)
+
 mppt_df = pd.DataFrame()
 with tab_pv:
     st.subheader("PV Array & Inverter Overview")
-    if max_motor_surge_kw > 0:
-        inv_peak_surge_cap_kw = proposed_inv_kw * inv_surge_factor
-        st.caption(
-            f"Governing Inverter Criterion: **{inv_sizing_driver}** | "
-            f"Max Motor Surge Peak: **{max_motor_surge_kw:.1f} kW** vs. Inverter Surge Cap (~{inv_peak_surge_cap_kw:.1f} kW)"
+
+    inv_peak_surge_cap_kw = proposed_inv_kw * inv_surge_factor
+    st.caption(
+        f"Governing Inverter Criterion: **{inv_sizing_driver}** | "
+        f"Connected Load: **{running_kw:.2f} kW** | Diversified: **{effective_kw:.2f} kW** | "
+        f"System Peak w/ Surge: **{peak_surge_kw:.2f} kW** | "
+        f"Inverter Surge Cap ({inv_surge_factor:g}x): **{inv_peak_surge_cap_kw:.1f} kW** | "
+        f"{mppt_spec_note}"
+    )
+
+    if selected_3p_inv_kw > 0 and proposed_inv_kw + 1e-9 < rec_inv_kva:
+        st.warning(
+            f"Fixed inverter rating ({proposed_inv_kw:g} kW) is below calculated minimum ({rec_inv_kva:.2f} kVA "
+            f"driven by {best_criterion_label}). Consider increasing the inverter size or setting Fixed Rating to 0 (Auto)."
         )
-        if max_motor_surge_kw > inv_peak_surge_cap_kw:
-            st.warning(
-                f"Heavy motor starting peak ({max_motor_surge_kw:.1f} kW) exceeds {inv_surge_factor:g}x surge capability "
-                f"of a {proposed_inv_kw:g} kW inverter ({inv_peak_surge_cap_kw:.1f} kW): consider a larger inverter or soft-starter/VFD."
-            )
+    if max_motor_surge_kw > inv_peak_surge_cap_kw and proposed_inv_kw > 0:
+        st.warning(
+            f"Single motor starting peak ({max_motor_surge_kw:.1f} kW) exceeds {inv_surge_factor:g}x surge capability "
+            f"of a {proposed_inv_kw:g} kW inverter ({inv_peak_surge_cap_kw:.1f} kW): consider a larger inverter or soft-starter/VFD."
+        )
+
     m1, m2, m3, m4, m5 = st.columns(5)
     m1.metric("Daily Energy (Design)", f"{design_daily_kwh:.1f} kWh")
     m2.metric("Performance Ratio (PR)", f"{pr * 100:.1f}%")
     m3.metric("Required PV Array", f"{pv_kwp:.2f} kWp")
-    m4.metric("Diversified Peak Load", f"{effective_kw:.2f} kW", f"Surge: {peak_surge_kw:.2f} kW")
+    m4.metric("Connected / Diversified", f"{running_kw:.2f} / {effective_kw:.2f} kW", f"Surge Peak: {peak_surge_kw:.2f} kW")
     m5.metric("Proposed Commercial Inv.", f"{proposed_inv_kw:g} kW", f"Min calc: {rec_inv_kva:.2f} kVA")
 
     st.divider()
@@ -579,6 +708,13 @@ with tab_pv:
         with c_pps:
             panels_per_string = int(st.number_input("Panels per String", min_value=1, max_value=40, value=max(1, auto_p_per_s), step=1))
 
+    if req_panels > 0 and not feasible and auto_mode:
+        st.error(
+            f"Auto stringing could not fit all {req_panels} panels cleanly within current MPPT limits "
+            f"({int(num_mppts)} MPPTs x {int(max_str_per_mppt)} strings, {v_bounds['n_min_vmp']}-{v_bounds['n_max_voc']} panels/string). "
+            "Select a larger inverter preset or adjust stringing manually."
+        )
+
     installed_panels = total_strings * panels_per_string if req_panels > 0 else 0
     installed_pv_kwp = (installed_panels * panel_watt) / 1000.0
     single_panel_m2 = panel_length_m * panel_width_m
@@ -595,9 +731,19 @@ with tab_pv:
 
     if installed_panels > 0:
         mppt_df, mppt_criticals, mppt_warnings = evaluate_mppt_table(
-            total_strings, panels_per_string, int(num_mppts), int(max_str_per_mppt),
-            panel_watt, panel_imp, panel_isc, v_bounds, inv_vdc_max,
-            mppt_vmin, mppt_vmax, mppt_imp_max, mppt_isc_max,
+            total_strings,
+            panels_per_string,
+            int(num_mppts),
+            int(max_str_per_mppt),
+            panel_watt,
+            panel_imp,
+            panel_isc,
+            v_bounds,
+            inv_vdc_max,
+            mppt_vmin,
+            mppt_vmax,
+            mppt_imp_max,
+            mppt_isc_max,
         )
         for err in mppt_criticals:
             st.error(err)
@@ -605,11 +751,13 @@ with tab_pv:
             st.warning(warn)
         st.dataframe(mppt_df, use_container_width=True, hide_index=True)
 
+# -------------------- TOTAL BATTERY CAPACITY SIZING --------------------
 backup_peak_kw = 0.0
 backup_required_kwh_raw = 0.0
 req_batt_kwh = 0.0
 req_batt_ah = 0.0
 usable_batt_kwh = 0.0
+max_batt_cont_kw = 0.0
 batt_kwh_energy = 0.0
 batt_kwh_power = 0.0
 batt_kwh_inv_ratio = 0.0
@@ -621,61 +769,82 @@ with tab_batt:
     if system_mode == "On-Grid (No Battery)":
         st.info("On-Grid mode selected: no battery bank is required.")
     else:
-        b_items = active[active["Critical"]].copy() if "Critical" in active.columns else active.copy()
+        if off_grid_mode:
+            b_items = active.copy()
+        else:
+            b_items = active[active["Critical"]].copy()
 
         if b_items.empty:
-            st.warning("No active load has 'Critical' checked for battery backup.")
+            st.warning("No active load is assigned for battery backup (check 'Select' and 'Critical').")
         else:
             backup_peak_kw = ((b_items["Qty"] * b_items["Power (W)"]).sum() / 1000.0) * diversity
             for _, row in b_items.iterrows():
                 daily_h = float(row["Hours/Day"])
                 cap_h = float(row["Backup Max Hours"])
-                effective_h = cap_h if cap_h > 0 else min(daily_h, storage_hours)
+                effective_h = min(cap_h, storage_hours) if cap_h > 0 else min(daily_h, storage_hours)
                 backup_required_kwh_raw += (float(row["Qty"]) * float(row["Power (W)"]) * effective_h) / 1000.0
 
         denom = dod * batt_eff * inv_eff
         batt_kwh_energy = backup_required_kwh_raw / denom if denom > 0 else 0.0
 
-        req_dc_discharge_kw = max(backup_peak_kw / inv_eff, proposed_inv_kw) if inv_eff > 0 else proposed_inv_kw
+        # C-Rate discharge requirement based on actual backup continuous peak load
+        req_dc_discharge_kw = (backup_peak_kw / inv_eff) if inv_eff > 0 else backup_peak_kw
         batt_kwh_power = (req_dc_discharge_kw / max_c_rate) if max_c_rate > 0 else 0.0
 
-        # Battery-to-Inverter Sizing Rule: 1x Inverter, 2x Inverter, or 3x Inverter
+        # Battery-to-Inverter Sizing Rule: 1x, 1.5x, 2x, or 3x Inverter rating
         batt_kwh_inv_ratio = (proposed_inv_kw * inv_ratio_mult) if (proposed_inv_kw > 0 and inv_ratio_mult > 0) else 0.0
 
-        req_batt_kwh = max(batt_kwh_energy, batt_kwh_power, batt_kwh_inv_ratio)
-
-        if req_batt_kwh <= 0:
-            batt_sizing_driver = "None"
-        elif math.isclose(req_batt_kwh, batt_kwh_inv_ratio, rel_tol=1e-6) and batt_kwh_inv_ratio > 0:
-            batt_sizing_driver = f"Inverter Ratio ({inv_ratio_profile})"
-        elif math.isclose(req_batt_kwh, batt_kwh_power, rel_tol=1e-6) and batt_kwh_power > 0:
-            batt_sizing_driver = f"Discharge / C-Rate ({max_c_rate:g}C)"
+        if batt_sizing_mode.startswith("Direct Inverter Ratio") and batt_kwh_inv_ratio > 0:
+            if batt_kwh_inv_ratio >= batt_kwh_power:
+                req_batt_kwh = batt_kwh_inv_ratio
+                batt_sizing_driver = f"Direct Package ({inv_ratio_profile})"
+            else:
+                req_batt_kwh = batt_kwh_power
+                batt_sizing_driver = f"Backup Load C-Rate Floor ({max_c_rate:g}C)"
         else:
-            batt_sizing_driver = "Night/Outage Energy"
+            batt_criteria = {
+                "Night/Outage Energy Autonomy": batt_kwh_energy,
+                f"Backup Load C-Rate ({max_c_rate:g}C)": batt_kwh_power,
+                f"Inverter Ratio ({inv_ratio_profile})": batt_kwh_inv_ratio,
+            }
+            batt_sizing_driver, req_batt_kwh = max(batt_criteria.items(), key=lambda kv: kv[1])
+            if req_batt_kwh <= 0:
+                batt_sizing_driver = "None"
 
         req_batt_ah = (req_batt_kwh * 1000.0) / batt_voltage if batt_voltage > 0 else 0.0
         usable_batt_kwh = req_batt_kwh * dod * batt_eff * inv_eff
+        max_batt_cont_kw = req_batt_kwh * max_c_rate
         non_critical_or_day_kwh = max(0.0, design_daily_kwh - backup_required_kwh_raw)
 
         b1, b2, b3, b4 = st.columns(4)
         b1.metric(
-            "Critical Night/Outage Energy",
+            "Backed-Up Energy Need",
             f"{backup_required_kwh_raw:.2f} kWh",
             f"Day/Non-Crit by PV: {non_critical_or_day_kwh:.2f} kWh",
         )
         b2.metric("Total Battery Capacity", f"{req_batt_kwh:.2f} kWh", f"Rule: {batt_sizing_driver}")
         b3.metric(f"Capacity @ {batt_voltage:g}V", f"{req_batt_ah:.0f} Ah")
-        b4.metric("Usable AC Energy", f"{usable_batt_kwh:.2f} kWh")
+        b4.metric("Usable AC / Max Cont. Power", f"{usable_batt_kwh:.2f} kWh", f"Discharge: {max_batt_cont_kw:.1f} kW")
 
         st.caption(
-            f"Energy: **{batt_kwh_energy:.2f} kWh** | "
-            f"C-Rate ({max_c_rate:g}C): **{batt_kwh_power:.2f} kWh** | "
+            f"Sizing Breakdown -> Energy: **{batt_kwh_energy:.2f} kWh** | "
+            f"Backup Peak C-Rate ({backup_peak_kw:.2f} kW @ {max_c_rate:g}C): **{batt_kwh_power:.2f} kWh** | "
             f"Inverter Ratio ({inv_ratio_mult:g}x of {proposed_inv_kw:g} kW): **{batt_kwh_inv_ratio:.2f} kWh**"
         )
 
-num_packs = math.ceil(req_batt_kwh / pack_kwh) if (req_batt_kwh > 0 and pack_kwh > 0) else 0
-installed_kwh = req_batt_kwh
-total_batt_discharge_kw = req_batt_kwh * max_c_rate if max_c_rate > 0 else 0.0
+        est_autonomy_h = (usable_batt_kwh / backup_peak_kw) if backup_peak_kw > 0 else 0.0
+        if req_batt_kwh > 0 and batt_kwh_energy > req_batt_kwh + 1e-6:
+            st.warning(
+                f"Selected package ({req_batt_kwh:.1f} kWh gross / {usable_batt_kwh:.1f} kWh usable AC) is smaller than "
+                f"full {storage_hours:g}h backup energy need ({batt_kwh_energy:.1f} kWh gross). "
+                f"Estimated autonomy at {backup_peak_kw:.1f} kW backup peak: ~{est_autonomy_h:.1f} hours."
+            )
+        if req_batt_kwh > 0 and max_batt_cont_kw + 1e-6 < proposed_inv_kw:
+            st.info(
+                f"Note: At {max_c_rate:g}C continuous discharge, a {req_batt_kwh:.1f} kWh battery delivers up to "
+                f"{max_batt_cont_kw:.1f} kW continuously (sufficient for {backup_peak_kw:.1f} kW backup peak, "
+                f"but below the {proposed_inv_kw:g} kW inverter max rating). Select a higher Inverter Ratio or higher C-rate battery if full inverter load on battery is required."
+            )
 
 with tab_phase:
     st.subheader("Optimized Meter & 3-Phase Allocation")
@@ -684,20 +853,30 @@ with tab_phase:
     st.dataframe(summary_df, use_container_width=True, hide_index=True)
     st.dataframe(phase_df, use_container_width=True, hide_index=True)
 
-if ac_phase_override == "3P (400V)":
-    ac_is_3p = True
-elif ac_phase_override == "1P (230V)":
-    ac_is_3p = False
-else:
-    ats_3p = not meters_clean[(meters_clean["Phase"] == "3P") & (meters_clean["ATS"])].empty
-    any_3p = not meters_clean[meters_clean["Phase"] == "3P"].empty
-    ac_is_3p = ats_3p if system_mode == "Hybrid (Backup Critical Loads)" else any_3p
-
 cable_df, prot_df, bos_notes = calc_cables_and_protection(
-    installed_panels, total_strings, panels_per_string, int(num_mppts),
-    panel_imp, panel_isc, v_bounds, dc_len_m, dc_max_vd_pct,
-    system_mode, backup_peak_kw, inv_eff, batt_voltage, batt_len_m, batt_max_vd_pct,
-    proposed_inv_kw, ac_is_3p, pf, phase_share_ratio, ac_len_m, ac_max_vd_pct, ac_conductor, has_lps,
+    installed_panels,
+    total_strings,
+    panels_per_string,
+    int(num_mppts),
+    panel_imp,
+    panel_isc,
+    v_bounds,
+    dc_len_m,
+    dc_max_vd_pct,
+    system_mode,
+    backup_peak_kw,
+    inv_eff,
+    batt_voltage,
+    batt_len_m,
+    batt_max_vd_pct,
+    proposed_inv_kw,
+    ac_is_3p,
+    pf,
+    phase_share_ratio,
+    ac_len_m,
+    ac_max_vd_pct,
+    ac_conductor,
+    has_lps,
 )
 
 with tab_bos:
@@ -721,13 +900,16 @@ with kpi_container:
     )
     k5.metric("Required Roof", f"{req_roof_m2:.1f} m2", f"Net: {net_area_m2:.1f} m2")
 
+# -------------------- TAB 6: ON-DEMAND PROPOSAL (DOCX) --------------------
 with tab_proposal:
     st.subheader("Technical Proposal Generator (DOCX)")
+    st.caption("Leave Client/Title/Location empty or 'auto' to use standard Persian defaults in the Word document.")
+
     p_col1, p_col2 = st.columns(2)
     with p_col1:
-        prop_client_name = st.text_input("Client Name", value="Client")
-        prop_project_title = st.text_input("Project Title", value="Residential Solar PV System")
-        prop_location = st.text_input("Project Location", value="Tehran")
+        prop_client_name = st.text_input("Client Name", value="")
+        prop_project_title = st.text_input("Project Title", value="")
+        prop_location = st.text_input("Project Location", value="")
     with p_col2:
         prop_contact = st.text_input("Contact Person", value="")
         prop_number = st.text_input("Proposal Number", value="")
@@ -756,52 +938,80 @@ with tab_proposal:
     daily_gen_min = max(0.0, round(pv_daily_gen_kwh * (1.0 - gen_range_pct / 100.0)))
     daily_gen_max = max(daily_gen_min, round(pv_daily_gen_kwh * (1.0 + gen_range_pct / 100.0)))
 
-    proposal_bytes = build_persian_proposal_docx(
-        proposal_title=FIXED_PROPOSAL_TITLE,
-        proposal_subtitle_en=FIXED_PROPOSAL_SUBTITLE_EN,
-        client_name=prop_client_name,
-        project_title=prop_project_title,
-        project_location=prop_location,
-        contact_person=prop_contact,
-        proposal_number=prop_number,
-        proposal_date=prop_date,
-        provider_company=FIXED_PROVIDER_COMPANY,
-        provider_brand=FIXED_PROVIDER_BRAND,
-        provider_website=FIXED_PROVIDER_WEBSITE,
-        provider_email=FIXED_PROVIDER_EMAIL,
-        provider_phone=FIXED_PROVIDER_PHONE,
-        prepared_by=prepared_by,
-        system_mode=system_mode,
-        installed_panels=installed_panels,
-        panel_watt=panel_watt,
-        installed_pv_kwp=installed_pv_kwp,
-        proposed_inv_kw=proposed_inv_kw,
-        ac_is_3p=ac_is_3p,
-        installed_kwh=installed_kwh,
-        num_packs=num_packs,
-        pack_kwh=pack_kwh,
-        daily_gen_min_kwh=daily_gen_min,
-        daily_gen_max_kwh=daily_gen_max,
-        included_solar_cable_m=included_solar_cable_m,
-        excluded_loads_fa=prop_excluded_fa,
-        meters_df=meters_clean,
-        font_name=FIXED_FONT_NAME,
-        include_appendix=include_appendix,
-        mppt_df=mppt_df,
-        meter_summary_df=summary_df,
-        cable_df=cable_df,
-        prot_df=prot_df,
-    )
+    prop_fp = _fingerprint({
+        "client": prop_client_name,
+        "title": prop_project_title,
+        "loc": prop_location,
+        "contact": prop_contact,
+        "num": prop_number,
+        "date": prop_date,
+        "prep": prepared_by,
+        "mode": system_mode,
+        "panels": installed_panels,
+        "pw": panel_watt,
+        "inv": proposed_inv_kw,
+        "ac3p": ac_is_3p,
+        "batt": round(req_batt_kwh, 3),
+        "bv": batt_voltage,
+        "gmin": daily_gen_min,
+        "gmax": daily_gen_max,
+        "cable": included_solar_cable_m,
+        "excl": prop_excluded_fa,
+        "appx": include_appendix,
+        "meters": meters_clean.to_dict("records"),
+    })
 
-    st.download_button(
-        label="Download Technical Proposal (.docx)",
-        data=proposal_bytes,
-        file_name="Technical_Solar_Proposal_RAIMAX.docx",
-        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        type="primary",
-        use_container_width=True,
-    )
+    if st.button("Generate / Refresh Technical Proposal (.docx)", type="primary", use_container_width=True):
+        st.session_state["docx_bytes"] = build_persian_proposal_docx(
+            proposal_title="",
+            proposal_subtitle_en=FIXED_PROPOSAL_SUBTITLE_EN,
+            client_name=prop_client_name,
+            project_title=prop_project_title,
+            project_location=prop_location,
+            contact_person=prop_contact,
+            proposal_number=prop_number,
+            proposal_date=prop_date,
+            provider_company="",
+            provider_brand="",
+            provider_website=FIXED_PROVIDER_WEBSITE,
+            provider_email=FIXED_PROVIDER_EMAIL,
+            provider_phone=FIXED_PROVIDER_PHONE,
+            prepared_by=prepared_by,
+            system_mode=system_mode,
+            installed_panels=installed_panels,
+            panel_watt=panel_watt,
+            installed_pv_kwp=installed_pv_kwp,
+            proposed_inv_kw=proposed_inv_kw,
+            ac_is_3p=ac_is_3p,
+            installed_kwh=req_batt_kwh,
+            daily_gen_min_kwh=daily_gen_min,
+            daily_gen_max_kwh=daily_gen_max,
+            included_solar_cable_m=included_solar_cable_m,
+            excluded_loads_fa=prop_excluded_fa,
+            meters_df=meters_clean,
+            font_name=FIXED_FONT_NAME,
+            include_appendix=include_appendix,
+            mppt_df=mppt_df,
+            meter_summary_df=summary_df,
+            cable_df=cable_df,
+            prot_df=prot_df,
+            batt_voltage=batt_voltage,
+            batt_ah=req_batt_ah,
+        )
+        st.session_state["docx_fp"] = prop_fp
 
+    if "docx_bytes" in st.session_state:
+        if st.session_state.get("docx_fp") != prop_fp:
+            st.info("Inputs changed since last generation. Click 'Generate / Refresh Technical Proposal' to update the file.")
+        st.download_button(
+            label="Download Technical Proposal (.docx)",
+            data=st.session_state["docx_bytes"],
+            file_name="Technical_Solar_Proposal_RAIMAX.docx",
+            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            use_container_width=True,
+        )
+
+# -------------------- TAB 7: AUDIT TRAIL & ON-DEMAND EXCEL --------------------
 with tab_report:
     st.subheader("Engineering Audit Trail: Assumptions, Formulas & Step-by-Step Sizing")
     st.caption(
@@ -823,9 +1033,9 @@ with tab_report:
         {
             "Section": "2. Load & Daily Energy Balance",
             "Parameter": "Total Daily Energy & Night/Outage Split",
-            "Formula / Basis": "Sum(Qty * Power_W * Hours/Day) / 1000 vs. Critical Backup",
+            "Formula / Basis": "Sum(Qty * Power_W * Hours/Day) / 1000 vs. Backed-Up Energy",
             "Value": f"{design_daily_kwh:.2f} kWh/day",
-            "Unit / Note": f"Direct PV (Day/Non-Crit): {non_crit_or_day_kwh:.2f} kWh | Critical Backup: {backup_required_kwh_raw:.2f} kWh",
+            "Unit / Note": f"Direct PV (Day/Non-Crit): {non_crit_or_day_kwh:.2f} kWh | Backed-Up: {backup_required_kwh_raw:.2f} kWh",
         },
         {
             "Section": "3. PV Array & Losses (PR)",
@@ -836,8 +1046,12 @@ with tab_report:
         },
         {
             "Section": "4. Inverter Sizing",
-            "Parameter": "Proposed Commercial Inverter",
-            "Formula / Basis": f"max({practical_active_kw:.2f}/{pf:.2f}, {peak_surge_kw:.2f}/2, MotorSurge={max_motor_surge_kw:.2f}kW/2, PV/{min_pv_to_inv_ratio:.2f})*{safety_margin:.2f} vs 3P_Unbal -> Round Up",
+            "Parameter": "Proposed Commercial Inverter (Strict Round-Up)",
+            "Formula / Basis": (
+                f"Cont={req_inv_cont_kva:.2f} | FullPeak={req_inv_full_peak_kva:.2f} | "
+                f"SysSurge={req_inv_sys_surge_kva:.2f} | MotorSurge={req_inv_motor_surge_kva:.2f} | "
+                f"3PUnbal/Surge={max_req_meter_inv_kva:.2f} | PV_DCAC={req_inv_pv_kva:.2f} kVA"
+            ),
             "Value": f"{proposed_inv_kw:g} kW",
             "Unit / Note": f"Min Calc: {rec_inv_kva:.2f} kVA | Governing: {inv_sizing_driver}",
         },
@@ -850,28 +1064,38 @@ with tab_report:
                 f"InvRatio={batt_kwh_inv_ratio:.2f} kWh"
             ),
             "Value": f"{req_batt_kwh:.2f} kWh ({req_batt_ah:.0f} Ah @ {batt_voltage:g}V)",
-            "Unit / Note": f"Governing: {batt_sizing_driver} | Usable AC: {usable_batt_kwh:.2f} kWh",
+            "Unit / Note": f"Governing: {batt_sizing_driver} | Usable AC: {usable_batt_kwh:.2f} kWh | Max Cont: {max_batt_cont_kw:.1f} kW",
         },
     ]
 
     summary_metrics_df = pd.DataFrame(audit_rows)
     st.dataframe(summary_metrics_df, use_container_width=True, hide_index=True)
 
-    excel_bytes = build_excel_report(
-        summary_metrics_df=summary_metrics_df,
-        loads_df=loads_clean,
-        mppt_df=mppt_df,
-        meter_summary_df=summary_df,
-        phase_df=phase_df,
-        cable_df=cable_df,
-        prot_df=prot_df,
-    )
+    excel_fp = _fingerprint({
+        "summary": audit_rows,
+        "loads": loads_clean.to_dict("records"),
+        "meters": meters_clean.to_dict("records"),
+    })
 
-    st.download_button(
-        label="Download Full Engineering Audit Report (.xlsx)",
-        data=excel_bytes,
-        file_name="solar_engineering_audit_report.xlsx",
-        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        type="primary",
-        use_container_width=True,
-    )
+    if st.button("Generate / Refresh Engineering Audit Report (.xlsx)", type="primary", use_container_width=True):
+        st.session_state["excel_bytes"] = build_excel_report(
+            summary_metrics_df=summary_metrics_df,
+            loads_df=loads_clean,
+            mppt_df=mppt_df,
+            meter_summary_df=summary_df,
+            phase_df=phase_df,
+            cable_df=cable_df,
+            prot_df=prot_df,
+        )
+        st.session_state["excel_fp"] = excel_fp
+
+    if "excel_bytes" in st.session_state:
+        if st.session_state.get("excel_fp") != excel_fp:
+            st.info("Inputs changed since last export. Click 'Generate / Refresh Engineering Audit Report' to update the file.")
+        st.download_button(
+            label="Download Full Engineering Audit Report (.xlsx)",
+            data=st.session_state["excel_bytes"],
+            file_name="solar_engineering_audit_report.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            use_container_width=True,
+        )
