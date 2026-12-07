@@ -1564,6 +1564,7 @@ def build_excel_report(
     cable_df: pd.DataFrame,
     prot_df: pd.DataFrame,
     scenario_df: pd.DataFrame | None = None,
+    chart_images: dict[str, bytes] | None = None,
 ) -> bytes:
     output = BytesIO()
     sheets = {
@@ -1597,6 +1598,36 @@ def build_excel_report(
                     [len(str(col_name))] + [len(str(v)) for v in out_df[col_name].tolist()]
                 )
                 ws.column_dimensions[get_column_letter(col_idx)].width = min(max_len + 4, 48)
+
+        if chart_images:
+            try:
+                from openpyxl.drawing.image import Image as XLImage
+                ws_charts = writer.book.create_sheet(title="Visual Charts", index=1)
+                ws_charts.views.sheetView[0].showGridLines = False
+                ws_charts.column_dimensions["A"].width = 4
+                ws_charts.column_dimensions["B"].width = 115
+
+                cur_row = 2
+                for chart_title, png_bytes in chart_images.items():
+                    if not png_bytes:
+                        continue
+                    title_cell = ws_charts.cell(row=cur_row, column=2, value=str(chart_title))
+                    title_cell.fill = header_fill
+                    title_cell.font = Font(color="FFFFFF", bold=True, size=11)
+                    title_cell.alignment = Alignment(horizontal="left", vertical="center")
+                    ws_charts.row_dimensions[cur_row].height = 24
+
+                    img = XLImage(BytesIO(png_bytes))
+                    target_w = 760
+                    if img.width and img.width > target_w:
+                        scale = target_w / float(img.width)
+                        img.width = int(round(img.width * scale))
+                        img.height = int(round(img.height * scale))
+                    ws_charts.add_image(img, f"B{cur_row + 1}")
+                    rows_used = max(18, int(math.ceil((img.height or 360) / 19.5)) + 3)
+                    cur_row += rows_used
+            except Exception:
+                pass
 
     output.seek(0)
     return output.getvalue()

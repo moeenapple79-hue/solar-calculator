@@ -5,6 +5,13 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
+from charts import (
+    MATPLOTLIB_AVAILABLE,
+    build_24h_energy_flow_chart,
+    build_energy_share_donut_chart,
+    build_phase_balance_chart,
+    build_scenario_comparison_chart,
+)
 from cloud_storage import (
     delete_project,
     is_cloud_configured,
@@ -390,7 +397,7 @@ def _apply_project_payload(payload: dict, project_name: str = "") -> None:
         st.session_state["cloud_project_name_input"] = project_name
 
     # Clear previously generated export files so fresh exports are generated for the loaded project
-    for stale_key in ("docx_bytes", "docx_fp", "excel_bytes", "excel_fp"):
+    for stale_key in ("docx_bytes", "docx_fp", "excel_bytes", "excel_fp", "report_charts", "report_charts_fp"):
         st.session_state.pop(stale_key, None)
 
 
@@ -1665,7 +1672,69 @@ with tab_report:
         "meters": meters_clean.to_dict("records"),
     })
 
+    def _build_all_report_charts() -> dict:
+        if not MATPLOTLIB_AVAILABLE:
+            return {}
+        return {
+            "1. 24-Hour Modeled PV, Load & Battery Flow": build_24h_energy_flow_chart(
+                active_df=active,
+                pv_daily_gen_kwh=pv_daily_gen_kwh,
+                req_batt_kwh=req_batt_kwh,
+                dod=dod,
+                batt_eff=batt_eff,
+                inv_eff=inv_eff,
+                system_mode=system_mode,
+            ),
+            "2. Meter & 3-Phase Load Allocation": build_phase_balance_chart(
+                phase_df=phase_df,
+                pf=pf,
+                proposed_inv_kw=proposed_inv_kw,
+                phase_share_ratio=phase_share_ratio,
+            ),
+            "3. Engineering Scenario Comparison": build_scenario_comparison_chart(
+                scenario_results=scenario_results,
+            ),
+            "4. Daily Energy Share Breakdown": build_energy_share_donut_chart(
+                active_df=active,
+                energy_split=energy_split,
+            ),
+        }
+
+    st.divider()
+    st.subheader("Visual Engineering Charts (Technical Report)")
+    st.caption(
+        "Generated on demand to keep load-table editing instant, and automatically embedded into the "
+        "'Visual Charts' worksheet when exporting the Excel report."
+    )
+
+    if not MATPLOTLIB_AVAILABLE:
+        st.warning("Chart rendering requires 'matplotlib'. Add 'matplotlib' to requirements.txt and reboot the app.")
+    else:
+        if st.button("Generate / Refresh Visual Engineering Charts", use_container_width=True):
+            st.session_state["report_charts"] = _build_all_report_charts()
+            st.session_state["report_charts_fp"] = excel_fp
+
+        if "report_charts" in st.session_state:
+            if st.session_state.get("report_charts_fp") != excel_fp:
+                st.info("Inputs changed since charts were generated. Click 'Generate / Refresh Visual Engineering Charts' to update.")
+            charts_dict = st.session_state["report_charts"]
+            chart_items = [(t, b) for t, b in charts_dict.items() if b]
+            for row_start in range(0, len(chart_items), 2):
+                cols_ch = st.columns(2)
+                for c_idx, (c_title, c_png) in enumerate(chart_items[row_start : row_start + 2]):
+                    with cols_ch[c_idx]:
+                        st.image(c_png, caption=c_title, use_container_width=True)
+
+    st.divider()
     if st.button("Generate / Refresh Engineering Audit Report (.xlsx)", type="primary", use_container_width=True):
+        if MATPLOTLIB_AVAILABLE:
+            if st.session_state.get("report_charts_fp") != excel_fp or "report_charts" not in st.session_state:
+                st.session_state["report_charts"] = _build_all_report_charts()
+                st.session_state["report_charts_fp"] = excel_fp
+            export_charts = st.session_state.get("report_charts")
+        else:
+            export_charts = None
+
         st.session_state["excel_bytes"] = build_excel_report(
             summary_metrics_df=summary_metrics_df,
             loads_df=loads_clean,
@@ -1675,6 +1744,7 @@ with tab_report:
             cable_df=cable_df,
             prot_df=prot_df,
             scenario_df=scenario_matrix_df,
+            chart_images=export_charts,
         )
         st.session_state["excel_fp"] = excel_fp
 
