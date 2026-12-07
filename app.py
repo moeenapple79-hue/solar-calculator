@@ -11,6 +11,7 @@ from charts import (
     build_energy_share_donut_chart,
     build_phase_balance_chart,
     build_scenario_comparison_chart,
+    build_ups_scenario_chart,
 )
 from cloud_storage import (
     delete_project,
@@ -25,6 +26,7 @@ from engine import (
     balance_loads,
     build_excel_report,
     build_scenario_comparison,
+    build_ups_scenario_comparison,
     calc_cables_and_protection,
     calc_load_energy_split,
     calc_string_voltage_bounds,
@@ -296,9 +298,11 @@ _DEFAULT_WIDGET_STATE = {
     "w_inv_eff": 0.94,
     "w_safety_margin": 1.15,
     "cloud_buffer_pct_input": 15.0,
+    "scen_include_vfd": False,
     "scen_vfd_surge_cap": 1.5,
     "scen_include_ups": True,
-    "scen_ups_hours": 6.0,
+    "scen_ups_short_hours": 2.0,
+    "scen_ups_long_hours": 6.0,
     "w_prop_client_name": "",
     "w_prop_project_title": "",
     "w_prop_location": "",
@@ -452,12 +456,18 @@ def _apply_project_payload(payload: dict, project_name: str = "", source: str = 
         st.session_state["w_safety_margin"] = _clamp_float(sb["safety_margin"], 1.00, 1.50, 1.15)
 
     sc = payload.get("scenario", {}) if isinstance(payload.get("scenario"), dict) else {}
+    if "include_vfd" in sc:
+        st.session_state["scen_include_vfd"] = bool(sc["include_vfd"])
     if "vfd_surge_cap" in sc:
         st.session_state["scen_vfd_surge_cap"] = _clamp_float(sc["vfd_surge_cap"], 1.1, 2.5, 1.5)
     if "include_ups" in sc:
         st.session_state["scen_include_ups"] = bool(sc["include_ups"])
-    if "ups_hours" in sc:
-        st.session_state["scen_ups_hours"] = _clamp_float(sc["ups_hours"], 1.0, 48.0, 6.0)
+    if "ups_short_hours" in sc:
+        st.session_state["scen_ups_short_hours"] = _clamp_float(sc["ups_short_hours"], 1.0, 48.0, 2.0)
+    if "ups_long_hours" in sc:
+        st.session_state["scen_ups_long_hours"] = _clamp_float(sc["ups_long_hours"], 1.0, 72.0, 6.0)
+    elif "ups_hours" in sc:
+        st.session_state["scen_ups_long_hours"] = _clamp_float(sc["ups_hours"], 1.0, 72.0, 6.0)
     if "heavy_loads" in sc and isinstance(sc["heavy_loads"], list):
         valid_names = set(loads_restored["Appliance"].astype(str).str.strip().tolist())
         restored_heavy = [str(x).strip() for x in sc["heavy_loads"] if str(x).strip() in valid_names]
@@ -1426,45 +1436,66 @@ default_heavy_loads = [
     if n in all_load_names
 ]
 
+ups_matrix_df = pd.DataFrame()
+ups_results = []
+ups_meta = {}
+
 with tab_scenarios:
-    st.subheader("Engineering Scenario Comparison (Optimized vs. Full DOL vs. VFD / UPS)")
+    st.subheader("Engineering Scenario Comparison (Solar + Optional Soft-Starter/VFD + Independent UPS)")
     st.caption(
-        "Compare how heavy / high-surge loads (e.g., central chiller, 3P jet pumps, elevators) impact inverter, PV, "
-        "and battery sizing across Grid-Only, Direct-On-Line (DOL), VFD/Soft-Starter, and UPS-Only options."
+        "Top rows show Inverter, PV, Battery, and Daily Energy first. Select heavy/optional loads below to compare "
+        "Optimized (Grid-Only Heavy) vs. Full Load (DOL), with optional Soft-Starter/VFD and a dedicated UPS-Only matrix."
     )
 
     scen_heavy_key = f"scen_heavy_{selected_tpl}_{st.session_state['loads_editor_ver']}"
     if scen_heavy_key not in st.session_state:
         st.session_state[scen_heavy_key] = default_heavy_loads
 
-    sc_c1, sc_c2, sc_c3, sc_c4 = st.columns([2.4, 1.0, 1.0, 1.0])
+    selected_heavy_loads = st.multiselect(
+        "Heavy / Optional Loads (Grid-Only in Optimized A / UPS-1 & UPS-2; Included in Full-Load Scenarios)",
+        options=all_load_names,
+        key=scen_heavy_key,
+    )
+
+    sc_c1, sc_c2, sc_c3, sc_c4, sc_c5 = st.columns([1.2, 1.0, 1.2, 0.9, 0.9])
     with sc_c1:
-        selected_heavy_loads = st.multiselect(
-            "Heavy / Optional Loads (Grid-Only in A, Included in B & C)",
-            options=all_load_names,
-            key=scen_heavy_key,
+        scen_include_vfd = st.checkbox(
+            "Include Soft-Starter / VFD",
+            key="scen_include_vfd",
+            help="Adds a Full-Load Soft-Starter/VFD column capping motor starting surge (useful when surge drives inverter size).",
         )
     with sc_c2:
         scen_vfd_surge = st.number_input(
-            "VFD / Soft-Starter Surge Cap (x)",
+            "Soft-Start / VFD Cap (x)",
             min_value=1.1,
             max_value=2.5,
             step=0.1,
+            disabled=not scen_include_vfd,
             key="scen_vfd_surge_cap",
         )
     with sc_c3:
         scen_include_ups = st.checkbox(
-            "Include UPS (No PV)",
+            "Include UPS-Only Matrix (No PV)",
             key="scen_include_ups",
+            help="Builds 3 to 4 independent Inverter + Battery (No PV) scenarios below the Solar scenarios.",
         )
     with sc_c4:
-        scen_ups_hours = st.number_input(
-            "UPS Outage (Hours)",
+        scen_ups_short_h = st.number_input(
+            "UPS Short (h)",
             min_value=1.0,
             max_value=48.0,
             step=1.0,
             disabled=not scen_include_ups,
-            key="scen_ups_hours",
+            key="scen_ups_short_hours",
+        )
+    with sc_c5:
+        scen_ups_long_h = st.number_input(
+            "UPS Extended (h)",
+            min_value=1.0,
+            max_value=72.0,
+            step=1.0,
+            disabled=not scen_include_ups,
+            key="scen_ups_long_hours",
         )
 
     scenario_matrix_df, scenario_results, scenario_meta = build_scenario_comparison(
@@ -1472,8 +1503,8 @@ with tab_scenarios:
         meters_df=meters_clean,
         heavy_load_names=selected_heavy_loads,
         vfd_surge_cap=scen_vfd_surge,
-        include_ups_scenario=scen_include_ups,
-        ups_outage_hours=scen_ups_hours,
+        include_ups_scenario=False,
+        ups_outage_hours=scen_ups_long_h,
         base_system_mode=system_mode,
         panel_spec=panel_spec_live,
         inverter_presets=inverter_presets,
@@ -1501,8 +1532,10 @@ with tab_scenarios:
         cell_temp_rise=cell_temp_rise,
         area_factor=area_factor,
         ac_phase_override=ac_phase_override,
+        include_vfd_scenario=scen_include_vfd,
     )
 
+    st.markdown("### 1. Solar + Battery Scenarios (Hybrid / Off-Grid)")
     sc_cols = st.columns(len(scenario_results))
     base_a = scenario_results[0]
     for col, res in zip(sc_cols, scenario_results):
@@ -1513,7 +1546,7 @@ with tab_scenarios:
             else (f"{delta_inv:+g} kW vs. A" if abs(delta_inv) > 1e-6 else "Same Inv. as A")
         )
         col.metric(
-            res["name"].split(":")[0] + " - " + ("UPS" if res["is_no_pv"] else f"{res['installed_pv_kwp']:.1f} kWp"),
+            res["name"].split(":")[0] + f" - {res['installed_pv_kwp']:.1f} kWp",
             f"{res['proposed_inv_kw']:g} kW Inv / {res['req_batt_kwh']:.1f} kWh",
             inv_delta_txt,
         )
@@ -1523,7 +1556,7 @@ with tab_scenarios:
     if not selected_heavy_loads:
         st.info(
             "No heavy or optional loads are currently selected for comparison. "
-            "Pick one or more appliances above (e.g., Chiller or Jet Pump) to compare Grid-Only vs. DOL vs. VFD impact."
+            "Pick one or more appliances above (e.g., Chiller, Elevator, Split ACs, or Jet Pump) to compare Optimized vs. Full-Load impact."
         )
     else:
         notes_sc = []
@@ -1533,13 +1566,80 @@ with tab_scenarios:
                 f"**{scenario_meta['inv_saved_a_vs_b_kw']:g} kW** and battery capacity by "
                 f"**{scenario_meta['batt_saved_a_vs_b_kwh']:.1f} kWh** compared to Full DOL (Scenario B)."
             )
-        if scenario_meta["inv_saved_c_vs_b_kw"] > 0:
-            notes_sc.append(
-                f"Adding a VFD / Soft-Starter (Scenario C, Surge <= {scen_vfd_surge:g}x) cuts the Full-Load inverter "
-                f"requirement by **{scenario_meta['inv_saved_c_vs_b_kw']:g} kW** compared to Direct-On-Line starting (Scenario B)."
-            )
+        if scen_include_vfd:
+            if scenario_meta["inv_saved_c_vs_b_kw"] > 0:
+                notes_sc.append(
+                    f"Adding a Soft-Starter / VFD (Scenario C, Surge <= {scen_vfd_surge:g}x) cuts the Full-Load inverter "
+                    f"requirement by **{scenario_meta['inv_saved_c_vs_b_kw']:g} kW** compared to Direct-On-Line starting (Scenario B)."
+                )
+            else:
+                notes_sc.append(
+                    f"Soft-Starter / VFD (Scenario C) lowers motor starting surge, but Full-Load inverter rating stays unchanged "
+                    f"because **{scenario_meta['b_inv_driver']}** (not motor surge) is the governing sizing limit."
+                )
         if notes_sc:
             st.success(" ".join(notes_sc))
+
+    if scen_include_ups:
+        st.divider()
+        st.markdown("### 2. Independent UPS-Only Scenarios (Inverter + Battery, No Solar Panels)")
+        st.caption(
+            f"Grid-charged backup options with zero PV panels: Economy Essential ({scen_ups_short_h:g}h), "
+            f"Comfort Essential ({scen_ups_long_h:g}h), and Full-Load ({scen_ups_short_h:g}h)"
+            + (f" with optional Soft-Starter/VFD (<= {scen_vfd_surge:g}x)." if scen_include_vfd else ".")
+        )
+
+        ups_matrix_df, ups_results, ups_meta = build_ups_scenario_comparison(
+            loads_df=loads_clean,
+            meters_df=meters_clean,
+            heavy_load_names=selected_heavy_loads,
+            ups_short_hours=scen_ups_short_h,
+            ups_long_hours=scen_ups_long_h,
+            include_vfd_scenario=scen_include_vfd,
+            vfd_surge_cap=scen_vfd_surge,
+            panel_spec=panel_spec_live,
+            inverter_presets=inverter_presets,
+            psh=psh,
+            pr=pr,
+            diversity=diversity,
+            pf=pf,
+            inv_eff=inv_eff,
+            safety_margin=safety_margin,
+            phase_share_ratio=phase_share_ratio,
+            inv_surge_factor=inv_surge_factor,
+            max_dc_ac_ratio=max_dc_ac_ratio,
+            check_all_active_peak=check_all_active_peak,
+            dod=dod,
+            batt_eff=batt_eff,
+            max_c_rate=max_c_rate,
+            batt_voltage=batt_voltage,
+            batt_sizing_mode=batt_sizing_mode,
+            inv_ratio_mult=inv_ratio_mult,
+            inv_ratio_profile=inv_ratio_profile,
+            t_amb_min=t_amb_min,
+            t_amb_max=t_amb_max,
+            cell_temp_rise=cell_temp_rise,
+            area_factor=area_factor,
+            ac_phase_override=ac_phase_override,
+        )
+
+        u_cols = st.columns(len(ups_results))
+        u_base = ups_results[0]
+        for col, ures in zip(u_cols, ups_results):
+            d_inv = ures["proposed_inv_kw"] - u_base["proposed_inv_kw"]
+            d_batt = ures["req_batt_kwh"] - u_base["req_batt_kwh"]
+            delta_txt = (
+                "Baseline UPS"
+                if ures["name"] == u_base["name"]
+                else f"{d_inv:+g} kW / {d_batt:+.1f} kWh vs. UPS-1"
+            )
+            col.metric(
+                ures["name"].split(":")[0] + f" ({ures['storage_hours']:g}h)",
+                f"{ures['proposed_inv_kw']:g} kW / {ures['req_batt_kwh']:.1f} kWh",
+                delta_txt,
+            )
+
+        st.dataframe(ups_matrix_df, use_container_width=True, hide_index=True)
 
 # -------------------- TAB 7: ON-DEMAND PROPOSAL (DOCX) --------------------
 with tab_proposal:
@@ -1733,32 +1833,51 @@ with tab_report:
             ),
         },
         {
-            "Section": "6. Scenario Comparison",
-            "Parameter": "Optimized (A) vs. Full DOL (B) vs. Full VFD (C)",
+            "Section": "6. Solar Scenario Comparison",
+            "Parameter": "Optimized (A) vs. Full DOL (B)" + (" vs. VFD (C)" if scen_include_vfd else ""),
             "Formula / Basis": (
                 "Heavy Loads Toggled: "
                 + (", ".join(scenario_meta["heavy_loads"]) if scenario_meta["heavy_loads"] else "None")
-                + f" | VFD Cap={scen_vfd_surge:g}x"
+                + (f" | VFD Cap={scen_vfd_surge:g}x" if scen_include_vfd else " | VFD Optional (Off)")
             ),
             "Value": scenario_meta["summary_line"],
             "Unit / Note": (
-                f"Grid-Only Saves: {scenario_meta['inv_saved_a_vs_b_kw']:g} kW Inv / {scenario_meta['batt_saved_a_vs_b_kwh']:.1f} kWh Batt | "
-                f"VFD Saves vs. DOL: {scenario_meta['inv_saved_c_vs_b_kw']:g} kW Inv"
+                f"Grid-Only Saves: {scenario_meta['inv_saved_a_vs_b_kw']:g} kW Inv / {scenario_meta['batt_saved_a_vs_b_kwh']:.1f} kWh Batt"
+                + (f" | VFD Saves vs. DOL: {scenario_meta['inv_saved_c_vs_b_kw']:g} kW Inv" if scen_include_vfd else "")
             ),
         },
     ]
+
+    if scen_include_ups and ups_meta:
+        audit_rows.append({
+            "Section": "7. UPS-Only Scenarios (No PV)",
+            "Parameter": f"Independent Grid-Charged Backup ({scen_ups_short_h:g}h / {scen_ups_long_h:g}h)",
+            "Formula / Basis": "No Solar PV | Economy vs. Comfort vs. Full Load",
+            "Value": ups_meta.get("summary_line", "-"),
+            "Unit / Note": (
+                f"Essential vs. Full Saves: {ups_meta.get('inv_saved_u1_vs_u3_kw', 0):g} kW Inv / "
+                f"{ups_meta.get('batt_saved_u1_vs_u3_kwh', 0):.1f} kWh Batt"
+            ),
+        })
 
     summary_metrics_df = pd.DataFrame(audit_rows)
     st.dataframe(summary_metrics_df, use_container_width=True, hide_index=True)
 
     st.divider()
-    st.subheader("Scenario Comparison Report")
+    st.subheader("Scenario Comparison Report (Solar + Battery)")
     st.caption("Included as a dedicated 'Scenario Comparison' worksheet in the exported Excel audit report.")
     st.dataframe(scenario_matrix_df, use_container_width=True, hide_index=True)
+
+    if scen_include_ups and not ups_matrix_df.empty:
+        st.divider()
+        st.subheader("UPS-Only Scenarios Report (Inverter + Battery, No PV)")
+        st.caption("Included as a dedicated 'UPS Scenarios (No PV)' worksheet in the exported Excel audit report.")
+        st.dataframe(ups_matrix_df, use_container_width=True, hide_index=True)
 
     excel_fp = _fingerprint({
         "summary": audit_rows,
         "scenarios": scenario_matrix_df.to_dict("records"),
+        "ups_scenarios": ups_matrix_df.to_dict("records") if not ups_matrix_df.empty else [],
         "loads": loads_clean.to_dict("records"),
         "meters": meters_clean.to_dict("records"),
     })
@@ -1766,7 +1885,7 @@ with tab_report:
     def _build_all_report_charts() -> dict:
         if not MATPLOTLIB_AVAILABLE:
             return {}
-        return {
+        out_charts = {
             "1. 24-Hour Modeled PV, Load & Battery Flow": build_24h_energy_flow_chart(
                 active_df=active,
                 pv_daily_gen_kwh=pv_daily_gen_kwh,
@@ -1782,7 +1901,7 @@ with tab_report:
                 proposed_inv_kw=proposed_inv_kw,
                 phase_share_ratio=phase_share_ratio,
             ),
-            "3. Engineering Scenario Comparison": build_scenario_comparison_chart(
+            "3. Solar + Battery Scenario Comparison": build_scenario_comparison_chart(
                 scenario_results=scenario_results,
             ),
             "4. Daily Energy Share Breakdown": build_energy_share_donut_chart(
@@ -1790,6 +1909,11 @@ with tab_report:
                 energy_split=energy_split,
             ),
         }
+        if scen_include_ups and ups_results:
+            out_charts["5. UPS-Only Scenarios Comparison (No PV)"] = build_ups_scenario_chart(
+                ups_results=ups_results,
+            )
+        return out_charts
 
     st.divider()
     st.subheader("Visual Engineering Charts (Technical Report)")
@@ -1836,6 +1960,7 @@ with tab_report:
             prot_df=prot_df,
             scenario_df=scenario_matrix_df,
             chart_images=export_charts,
+            ups_scenario_df=ups_matrix_df if (scen_include_ups and not ups_matrix_df.empty) else None,
         )
         st.session_state["excel_fp"] = excel_fp
 
@@ -1887,9 +2012,11 @@ current_project_payload = {
     },
     "scenario": {
         "heavy_loads": list(selected_heavy_loads),
+        "include_vfd": bool(scen_include_vfd),
         "vfd_surge_cap": float(scen_vfd_surge),
         "include_ups": bool(scen_include_ups),
-        "ups_hours": float(scen_ups_hours),
+        "ups_short_hours": float(scen_ups_short_h),
+        "ups_long_hours": float(scen_ups_long_h),
     },
     "proposal": {
         "client_name": prop_client_name,

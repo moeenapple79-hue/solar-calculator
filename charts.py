@@ -511,3 +511,67 @@ def build_energy_share_donut_chart(
 
     fig.tight_layout()
     return _fig_to_png_bytes(fig)
+def build_ups_scenario_chart(ups_results: list[dict]) -> bytes | None:
+    if not MATPLOTLIB_AVAILABLE or not ups_results:
+        return None
+
+    short_labels = []
+    inv_vals = []
+    batt_vals = []
+
+    for r in ups_results:
+        raw_name = str(r.get("name", "UPS"))
+        if ":" in raw_name:
+            p1, p2 = raw_name.split(":", 1)
+            short_labels.append(f"{p1.strip()}\n{p2.strip()}")
+        else:
+            short_labels.append(raw_name)
+        inv_vals.append(float(r.get("proposed_inv_kw", 0.0)))
+        batt_vals.append(float(r.get("req_batt_kwh", 0.0)))
+
+    x = np.arange(len(ups_results))
+    w = 0.34
+
+    fig, ax = plt.subplots(figsize=(8.6, 3.9), dpi=150)
+    _style_axes(ax)
+
+    b1 = ax.bar(x - w / 2.0, inv_vals, width=w, color=NAVY, label="Inverter Rating (kW)")
+    b2 = ax.bar(x + w / 2.0, batt_vals, width=w, color=BLUE, label="Battery Capacity (kWh)")
+
+    max_v = max(max(inv_vals, default=0.0), max(batt_vals, default=0.0), 1.0)
+    ax.set_ylim(0, max_v * 1.24)
+
+    for bars, fmt in [(b1, "{:g}"), (b2, "{:.1f}")]:
+        for bar in bars:
+            h = bar.get_height()
+            label_txt = "0" if h <= 1e-6 else fmt.format(h)
+            ax.text(
+                bar.get_x() + bar.get_width() / 2.0,
+                h + max_v * 0.018,
+                label_txt,
+                ha="center",
+                va="bottom",
+                fontsize=8.0,
+                fontweight="bold",
+                color=DARK_TEXT,
+            )
+
+    ax.set_xticks(x)
+    ax.set_xticklabels(short_labels, fontsize=8.0, color=DARK_TEXT)
+    ax.set_ylabel("Capacity (kW / kWh)", fontsize=9, color=DARK_TEXT, fontweight="bold")
+    ax.set_title(
+        "UPS-Only Scenarios (No PV, Grid-Charged): Inverter & Battery Sizing",
+        fontsize=10.5,
+        fontweight="bold",
+        color=NAVY,
+        pad=10,
+    )
+    ax.legend(
+        loc="upper center",
+        bbox_to_anchor=(0.5, -0.22),
+        ncol=2,
+        frameon=False,
+        fontsize=8.2,
+    )
+    fig.tight_layout()
+    return _fig_to_png_bytes(fig)

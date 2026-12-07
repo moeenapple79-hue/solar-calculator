@@ -1364,6 +1364,13 @@ def _evaluate_single_scenario(
         "batt_driver": batt_driver,
         "pv_balance_delta": pv_balance_delta,
         "is_no_pv": is_no_pv,
+        "storage_hours": float(storage_hours),
+        "raw_backup_kwh": float(sp["backup_required_kwh_raw"]),
+        "est_grid_charge_h": (
+            (req_batt_kwh * dod / min(proposed_inv_kw * 0.6, req_batt_kwh * 0.4))
+            if (is_no_pv and req_batt_kwh > 0 and proposed_inv_kw > 0 and min(proposed_inv_kw * 0.6, req_batt_kwh * 0.4) > 0)
+            else 0.0
+        ),
     }
 
 
@@ -1423,6 +1430,7 @@ def build_scenario_comparison(
     cell_temp_rise: float,
     area_factor: float,
     ac_phase_override: str = "Auto (from Meters)",
+    include_vfd_scenario: bool = False,
 ) -> tuple[pd.DataFrame, list[dict], dict]:
     heavy_set = {str(x).strip() for x in (heavy_load_names or [])}
     pv_mode = "Off-Grid (All Loads)" if base_system_mode == "Off-Grid (All Loads)" else "Hybrid (Backup Critical Loads)"
@@ -1440,15 +1448,6 @@ def build_scenario_comparison(
         mask_h = df_b["Appliance"].astype(str).str.strip().isin(heavy_set)
         df_b.loc[mask_h, "Select"] = True
         df_b.loc[mask_h, "Critical"] = True
-
-    # Scenario C: Full Load - With VFD / Soft-Starter on heavy / high-surge motors
-    df_c = df_b.copy()
-    if not df_c.empty:
-        mask_vfd = (
-            df_c["Appliance"].astype(str).str.strip().isin(heavy_set)
-            | ((df_c["Power (W)"] >= 1500.0) & (df_c["Surge"] > vfd_surge_cap))
-        )
-        df_c.loc[mask_vfd, "Surge"] = df_c.loc[mask_vfd, "Surge"].clip(upper=vfd_surge_cap)
 
     common_kwargs = dict(
         meters_df=meters_df,
@@ -1493,43 +1492,45 @@ def build_scenario_comparison(
         storage_hours=storage_hours,
         **common_kwargs,
     )
-    res_c = _evaluate_single_scenario(
-        scenario_name=f"Scenario C: Full Load (VFD <= {vfd_surge_cap:g}x)",
-        loads_df=df_c,
-        system_mode=pv_mode,
-        storage_hours=storage_hours,
-        **common_kwargs,
-    )
 
-    results = [res_a, res_b, res_c]
+    results = [res_a, res_b]
+    res_c = None
 
-    if include_ups_scenario:
-        res_d = _evaluate_single_scenario(
-            scenario_name=f"Scenario D: UPS Only ({ups_outage_hours:g}h, No PV)",
-            loads_df=df_a,
-            system_mode="Backup Only / UPS (No PV)",
-            storage_hours=ups_outage_hours,
+    if include_vfd_scenario:
+        df_c = df_b.copy()
+        if not df_c.empty:
+            mask_vfd = (
+                df_c["Appliance"].astype(str).str.strip().isin(heavy_set)
+                | ((df_c["Power (W)"] >= 1500.0) & (df_c["Surge"] > vfd_surge_cap))
+            )
+            df_c.loc[mask_vfd, "Surge"] = df_c.loc[mask_vfd, "Surge"].clip(upper=vfd_surge_cap)
+
+        res_c = _evaluate_single_scenario(
+            scenario_name=f"Scenario C: Full Load (Soft-Start/VFD <= {vfd_surge_cap:g}x)",
+            loads_df=df_c,
+            system_mode=pv_mode,
+            storage_hours=storage_hours,
             **common_kwargs,
         )
-        results.append(res_d)
+        results.append(res_c)
 
-    # Build clean transposed side-by-side matrix
+    # Prioritized order: key executive sizing KPIs on top
     metric_specs = [
-        ("System Architecture", lambda r: r["system_mode"]),
+        ("Proposed Commercial Inverter (kW)", lambda r: f"{r['proposed_inv_kw']:g} kW (Min: {r['rec_inv_kva']:.2f} kVA)"),
+        ("Installed PV Array", lambda r: f"{r['installed_panels']} x {r['panel_watt']:g}W = {r['installed_pv_kwp']:.2f} kWp"),
+        ("Recommended Battery Capacity", lambda r: f"{r['req_batt_kwh']:.1f} kWh ({r['req_batt_ah']:.0f} Ah @ {r['batt_voltage']:g}V)"),
+        ("Daily Energy Consumption (kWh/d)", lambda r: f"{r['daily_kwh']:.1f} kWh/day"),
+        ("PV Daily Generation & DC/AC", lambda r: f"{r['pv_daily_gen_kwh']:.1f} kWh/d (DC/AC: {r['dc_ac_ratio']:.2f})"),
+        ("Required Roof Area (m2)", lambda r: f"{r['req_roof_m2']:.1f} m2"),
         ("Connected / Diversified Load (kW)", lambda r: f"{r['running_kw']:.2f} / {r['effective_kw']:.2f} kW"),
         ("System Peak w/ Surge (kW)", lambda r: f"{r['peak_surge_kw']:.2f} kW (Motor Max: {r['max_motor_surge_kw']:.1f} kW)"),
-        ("Daily Energy Consumption (kWh/d)", lambda r: f"{r['daily_kwh']:.1f} kWh/day"),
-        ("Day / Evening(18-24) / Late(00-06)", lambda r: f"{r['day_kwh']:.1f} / {r['evening_kwh']:.1f} / {r['late_night_kwh']:.1f} kWh"),
-        ("Proposed Commercial Inverter (kW)", lambda r: f"{r['proposed_inv_kw']:g} kW (Min: {r['rec_inv_kva']:.2f} kVA)"),
         ("Inverter Governing Criterion", lambda r: r["inv_driver"]),
-        ("Installed PV Array", lambda r: "None (UPS / Grid Charged)" if r["is_no_pv"] else f"{r['installed_panels']} x {r['panel_watt']:g}W = {r['installed_pv_kwp']:.2f} kWp"),
-        ("PV Daily Generation & DC/AC", lambda r: "0 kWh/d (No PV)" if r["is_no_pv"] else f"{r['pv_daily_gen_kwh']:.1f} kWh/d (DC/AC: {r['dc_ac_ratio']:.2f})"),
-        ("Required Roof Area (m2)", lambda r: "0 m2" if r["is_no_pv"] else f"{r['req_roof_m2']:.1f} m2"),
-        ("Recommended Battery Capacity", lambda r: f"{r['req_batt_kwh']:.1f} kWh ({r['req_batt_ah']:.0f} Ah @ {r['batt_voltage']:g}V)"),
-        ("Battery Energy vs. 1.5x / 2x Inv.", lambda r: f"E={r['batt_kwh_energy']:.1f} | 1.5x={r['batt_15x']:.1f} | 2x={r['batt_20x']:.1f} kWh"),
         ("Battery Governing Criterion", lambda r: r["batt_driver"]),
-        ("PV Day + Recharge Balance", lambda r: "N/A (Grid Charged)" if r["is_no_pv"] else f"{r['pv_balance_delta']:+.1f} kWh/d"),
-        ("MPPT String Layout Status", lambda r: "N/A (No PV)" if r["is_no_pv"] else ("Feasible" if r["mppt_feasible"] else "Check MPPT Limits")),
+        ("Battery Energy vs. 1.5x / 2x Inv.", lambda r: f"E={r['batt_kwh_energy']:.1f} | 1.5x={r['batt_15x']:.1f} | 2x={r['batt_20x']:.1f} kWh"),
+        ("Day / Evening(18-24) / Late(00-06)", lambda r: f"{r['day_kwh']:.1f} / {r['evening_kwh']:.1f} / {r['late_night_kwh']:.1f} kWh"),
+        ("PV Day + Recharge Balance", lambda r: f"{r['pv_balance_delta']:+.1f} kWh/d"),
+        ("MPPT String Layout Status", lambda r: "Feasible" if r["mppt_feasible"] else "Check MPPT Limits"),
+        ("System Architecture", lambda r: r["system_mode"]),
     ]
 
     matrix_rows = []
@@ -1540,19 +1541,191 @@ def build_scenario_comparison(
         matrix_rows.append(row)
 
     comparison_df = pd.DataFrame(matrix_rows)
+
+    summary_parts = [
+        f"Opt(A)={res_a['proposed_inv_kw']:g}kW / {res_a['installed_pv_kwp']:.1f}kWp / {res_a['req_batt_kwh']:.1f}kWh",
+        f"Full-DOL(B)={res_b['proposed_inv_kw']:g}kW / {res_b['installed_pv_kwp']:.1f}kWp / {res_b['req_batt_kwh']:.1f}kWh",
+    ]
+    if res_c is not None:
+        summary_parts.append(
+            f"Full-VFD(C)={res_c['proposed_inv_kw']:g}kW / {res_c['installed_pv_kwp']:.1f}kWp / {res_c['req_batt_kwh']:.1f}kWh"
+        )
+
     meta = {
         "heavy_loads": sorted(heavy_set),
+        "include_vfd": bool(include_vfd_scenario),
         "inv_saved_a_vs_b_kw": res_b["proposed_inv_kw"] - res_a["proposed_inv_kw"],
-        "inv_saved_c_vs_b_kw": res_b["proposed_inv_kw"] - res_c["proposed_inv_kw"],
+        "inv_saved_c_vs_b_kw": (res_b["proposed_inv_kw"] - res_c["proposed_inv_kw"]) if res_c is not None else 0.0,
         "batt_saved_a_vs_b_kwh": res_b["req_batt_kwh"] - res_a["req_batt_kwh"],
         "pv_saved_a_vs_b_kwp": res_b["installed_pv_kwp"] - res_a["installed_pv_kwp"],
-        "summary_line": (
-            f"Opt(A)={res_a['proposed_inv_kw']:g}kW / {res_a['req_batt_kwh']:.1f}kWh | "
-            f"Full-DOL(B)={res_b['proposed_inv_kw']:g}kW / {res_b['req_batt_kwh']:.1f}kWh | "
-            f"Full-VFD(C)={res_c['proposed_inv_kw']:g}kW / {res_c['req_batt_kwh']:.1f}kWh"
-        ),
+        "b_inv_driver": res_b["inv_driver"],
+        "summary_line": " | ".join(summary_parts),
     }
     return comparison_df, results, meta
+
+
+def build_ups_scenario_comparison(
+    loads_df: pd.DataFrame,
+    meters_df: pd.DataFrame,
+    heavy_load_names: list,
+    ups_short_hours: float,
+    ups_long_hours: float,
+    include_vfd_scenario: bool,
+    vfd_surge_cap: float,
+    panel_spec: dict,
+    inverter_presets: list,
+    psh: float,
+    pr: float,
+    diversity: float,
+    pf: float,
+    inv_eff: float,
+    safety_margin: float,
+    phase_share_ratio: float,
+    inv_surge_factor: float,
+    max_dc_ac_ratio: float,
+    check_all_active_peak: bool,
+    dod: float,
+    batt_eff: float,
+    max_c_rate: float,
+    batt_voltage: float,
+    batt_sizing_mode: str,
+    inv_ratio_mult: float,
+    inv_ratio_profile: str,
+    t_amb_min: float,
+    t_amb_max: float,
+    cell_temp_rise: float,
+    area_factor: float,
+    ac_phase_override: str = "Auto (from Meters)",
+) -> tuple[pd.DataFrame, list[dict], dict]:
+    """Build 3 to 4 independent UPS-Only (No PV, Grid-Charged) scenarios."""
+    heavy_set = {str(x).strip() for x in (heavy_load_names or [])}
+    ups_mode = "Backup Only / UPS (No PV)"
+
+    # Essential loads (heavy loads remain on grid only)
+    df_ess = loads_df.copy()
+    if heavy_set and not df_ess.empty:
+        mask_h = df_ess["Appliance"].astype(str).str.strip().isin(heavy_set)
+        df_ess.loc[mask_h, "Select"] = False
+        df_ess.loc[mask_h, "Critical"] = False
+
+    # Full loads (including heavy loads on UPS)
+    df_full_dol = loads_df.copy()
+    if heavy_set and not df_full_dol.empty:
+        mask_h = df_full_dol["Appliance"].astype(str).str.strip().isin(heavy_set)
+        df_full_dol.loc[mask_h, "Select"] = True
+        df_full_dol.loc[mask_h, "Critical"] = True
+
+    common_kwargs = dict(
+        meters_df=meters_df,
+        system_mode=ups_mode,
+        panel_spec=panel_spec,
+        inverter_presets=inverter_presets,
+        psh=psh,
+        pr=pr,
+        diversity=diversity,
+        pf=pf,
+        inv_eff=inv_eff,
+        safety_margin=safety_margin,
+        phase_share_ratio=phase_share_ratio,
+        inv_surge_factor=inv_surge_factor,
+        max_dc_ac_ratio=max_dc_ac_ratio,
+        check_all_active_peak=check_all_active_peak,
+        cloud_buffer_pct=0.0,
+        dod=dod,
+        batt_eff=batt_eff,
+        max_c_rate=max_c_rate,
+        batt_voltage=batt_voltage,
+        batt_sizing_mode=batt_sizing_mode,
+        inv_ratio_mult=inv_ratio_mult,
+        inv_ratio_profile=inv_ratio_profile,
+        t_amb_min=t_amb_min,
+        t_amb_max=t_amb_max,
+        cell_temp_rise=cell_temp_rise,
+        area_factor=area_factor,
+        ac_phase_override=ac_phase_override,
+    )
+
+    u1 = _evaluate_single_scenario(
+        scenario_name=f"UPS-1: Economy Essential ({ups_short_hours:g}h)",
+        loads_df=df_ess,
+        storage_hours=ups_short_hours,
+        **common_kwargs,
+    )
+    u2 = _evaluate_single_scenario(
+        scenario_name=f"UPS-2: Comfort Essential ({ups_long_hours:g}h)",
+        loads_df=df_ess,
+        storage_hours=ups_long_hours,
+        **common_kwargs,
+    )
+    u3 = _evaluate_single_scenario(
+        scenario_name=f"UPS-3: Full Load DOL ({ups_short_hours:g}h)",
+        loads_df=df_full_dol,
+        storage_hours=ups_short_hours,
+        **common_kwargs,
+    )
+
+    results = [u1, u2, u3]
+    u4 = None
+
+    if include_vfd_scenario:
+        df_full_vfd = df_full_dol.copy()
+        if not df_full_vfd.empty:
+            mask_vfd = (
+                df_full_vfd["Appliance"].astype(str).str.strip().isin(heavy_set)
+                | ((df_full_vfd["Power (W)"] >= 1500.0) & (df_full_vfd["Surge"] > vfd_surge_cap))
+            )
+            df_full_vfd.loc[mask_vfd, "Surge"] = df_full_vfd.loc[mask_vfd, "Surge"].clip(upper=vfd_surge_cap)
+
+        u4 = _evaluate_single_scenario(
+            scenario_name=f"UPS-4: Full Load Soft-Start/VFD ({ups_short_hours:g}h)",
+            loads_df=df_full_vfd,
+            storage_hours=ups_short_hours,
+            **common_kwargs,
+        )
+        results.append(u4)
+
+    # Prioritized order: top KPIs first
+    ups_metric_specs = [
+        ("Proposed Commercial Inverter (kW)", lambda r: f"{r['proposed_inv_kw']:g} kW (Min: {r['rec_inv_kva']:.2f} kVA)"),
+        ("Recommended Battery Capacity", lambda r: f"{r['req_batt_kwh']:.1f} kWh ({r['req_batt_ah']:.0f} Ah @ {r['batt_voltage']:g}V)"),
+        ("Outage Duration Covered (h)", lambda r: f"{r['storage_hours']:g} hours (Grid-Charged, No PV)"),
+        ("Daily Energy Consumption (kWh/d)", lambda r: f"{r['daily_kwh']:.1f} kWh/day"),
+        ("Outage Energy Need (Raw AC)", lambda r: f"{r['raw_backup_kwh']:.1f} kWh"),
+        ("Connected / Diversified Load (kW)", lambda r: f"{r['running_kw']:.2f} / {r['effective_kw']:.2f} kW"),
+        ("System Peak w/ Surge (kW)", lambda r: f"{r['peak_surge_kw']:.2f} kW (Motor Max: {r['max_motor_surge_kw']:.1f} kW)"),
+        ("Inverter Governing Criterion", lambda r: r["inv_driver"]),
+        ("Battery Governing Criterion", lambda r: r["batt_driver"]),
+        ("Battery Energy vs. 1.5x / 2x Inv.", lambda r: f"E={r['batt_kwh_energy']:.1f} | 1.5x={r['batt_15x']:.1f} | 2x={r['batt_20x']:.1f} kWh"),
+        ("Est. Grid Recharge Time", lambda r: f"~{r['est_grid_charge_h']:.1f} h" if r["est_grid_charge_h"] > 0 else "-"),
+        ("System Architecture", lambda r: r["system_mode"]),
+    ]
+
+    rows = []
+    for label, fn in ups_metric_specs:
+        row = {"Design Metric": label}
+        for r in results:
+            row[r["name"]] = fn(r)
+        rows.append(row)
+
+    ups_df = pd.DataFrame(rows)
+    summary_parts = [
+        f"UPS-1({ups_short_hours:g}h)={u1['proposed_inv_kw']:g}kW/{u1['req_batt_kwh']:.1f}kWh",
+        f"UPS-2({ups_long_hours:g}h)={u2['proposed_inv_kw']:g}kW/{u2['req_batt_kwh']:.1f}kWh",
+        f"UPS-3(Full-DOL)={u3['proposed_inv_kw']:g}kW/{u3['req_batt_kwh']:.1f}kWh",
+    ]
+    if u4 is not None:
+        summary_parts.append(f"UPS-4(Full-VFD)={u4['proposed_inv_kw']:g}kW/{u4['req_batt_kwh']:.1f}kWh")
+
+    ups_meta = {
+        "short_hours": float(ups_short_hours),
+        "long_hours": float(ups_long_hours),
+        "include_vfd": bool(include_vfd_scenario),
+        "inv_saved_u1_vs_u3_kw": u3["proposed_inv_kw"] - u1["proposed_inv_kw"],
+        "inv_saved_u4_vs_u3_kw": (u3["proposed_inv_kw"] - u4["proposed_inv_kw"]) if u4 is not None else 0.0,
+        "batt_saved_u1_vs_u3_kwh": u3["req_batt_kwh"] - u1["req_batt_kwh"],
+        "summary_line": " | ".join(summary_parts),
+    }
+    return ups_df, results, ups_meta
 
 
 def build_excel_report(
@@ -1565,18 +1738,23 @@ def build_excel_report(
     prot_df: pd.DataFrame,
     scenario_df: pd.DataFrame | None = None,
     chart_images: dict[str, bytes] | None = None,
+    ups_scenario_df: pd.DataFrame | None = None,
 ) -> bytes:
     output = BytesIO()
     sheets = {
         "Design Summary": summary_metrics_df,
         "Scenario Comparison": scenario_df,
+    }
+    if ups_scenario_df is not None and not ups_scenario_df.empty:
+        sheets["UPS Scenarios (No PV)"] = ups_scenario_df
+    sheets.update({
         "Loads & PinLock": loads_df,
         "MPPT Stringing": mppt_df,
         "Meters & Phases": meter_summary_df,
         "Per-Phase (R-S-T)": phase_df,
         "Cables": cable_df,
         "Protection (BoS)": prot_df,
-    }
+    })
 
     header_fill = PatternFill(start_color="1B365D", end_color="1B365D", fill_type="solid")
     header_font = Font(color="FFFFFF", bold=True)
