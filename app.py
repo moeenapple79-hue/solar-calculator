@@ -268,14 +268,105 @@ if "loads_editor_ver" not in st.session_state:
     st.session_state["loads_editor_ver"] = 0
 if "meters_editor_ver" not in st.session_state:
     st.session_state["meters_editor_ver"] = 0
+if "uploader_ver" not in st.session_state:
+    st.session_state["uploader_ver"] = 0
 if "active_project_name" not in st.session_state:
     st.session_state["active_project_name"] = ""
+if "active_project_source" not in st.session_state:
+    st.session_state["active_project_source"] = "new"
 
 
-def _apply_project_payload(payload: dict, project_name: str = "") -> None:
+# Initialize stable sidebar / proposal defaults once in session_state (prevents Streamlit default-value warnings)
+_DEFAULT_WIDGET_STATE = {
+    "w_system_mode": SYSTEM_MODES[0],
+    "w_batt_sizing_mode": BATT_SIZING_MODES[0],
+    "w_inv_ratio_profile": "2x Inverter (Standard)",
+    "w_batt_preset_name": batt_names[0] if batt_names else "",
+    "w_batt_len_m": 3.0,
+    "w_panel_preset_name": panel_names[0] if panel_names else "",
+    "w_t_amb_min": -5.0,
+    "w_t_amb_max": 45.0,
+    "w_inv_preset_name": inv_names[0] if inv_names else "",
+    "w_check_all_active_peak": True,
+    "w_dc_len_m": 20.0,
+    "w_ac_len_m": 15.0,
+    "w_psh": 5.0,
+    "w_diversity": 0.75,
+    "w_pf": 0.90,
+    "w_inv_eff": 0.94,
+    "w_safety_margin": 1.15,
+    "cloud_buffer_pct_input": 15.0,
+    "scen_vfd_surge_cap": 1.5,
+    "scen_include_ups": True,
+    "scen_ups_hours": 6.0,
+    "w_prop_client_name": "",
+    "w_prop_project_title": "",
+    "w_prop_location": "",
+    "w_prop_contact": "",
+    "w_prop_number": "",
+    "w_prop_date": "1405/09/14",
+    "w_prop_excluded_fa": "Central Chiller",
+    "w_included_solar_cable_m": 50,
+    "w_gen_range_pct": 6,
+    "w_prepared_by": "",
+    "w_include_appendix": False,
+}
+
+
+def _clear_dynamic_widget_keys() -> None:
+    prefixes = (
+        "batt_v_",
+        "batt_c_",
+        "p_watt_",
+        "p_len_",
+        "p_wid_",
+        "inv_kw_",
+        "inv_surge_",
+        "inv_dcac_",
+        "storage_hours_input_",
+        "scen_heavy_",
+    )
+    for k in list(st.session_state.keys()):
+        if k.startswith(prefixes):
+            st.session_state.pop(k, None)
+
+
+def _reset_to_new_project(template_key: str = initial_tpl_key) -> None:
+    """Reset the entire workspace to a clean new project BEFORE any widgets are rendered."""
+    tpl_use = template_key if template_key in tpl_keys else initial_tpl_key
+    st.session_state["selected_tpl_key"] = tpl_use
+    tpl_apps = building_templates.get(tpl_use, {}).get("appliances", [])
+    if tpl_apps:
+        st.session_state["loads_base_df"] = _prepare_loads_df(pd.DataFrame(tpl_apps))
+    elif not default_appliances_df.empty:
+        st.session_state["loads_base_df"] = default_appliances_df.copy()
+    else:
+        st.session_state["loads_base_df"] = pd.DataFrame(columns=LOAD_COLUMNS)
+    st.session_state["meters_base_df"] = _meters_for_template(tpl_use)
+    st.session_state["loads_editor_ver"] = int(st.session_state.get("loads_editor_ver", 0)) + 1
+    st.session_state["meters_editor_ver"] = int(st.session_state.get("meters_editor_ver", 0)) + 1
+    st.session_state["uploader_ver"] = int(st.session_state.get("uploader_ver", 0)) + 1
+
+    _clear_dynamic_widget_keys()
+    for _wk, _wv in _DEFAULT_WIDGET_STATE.items():
+        st.session_state[_wk] = _wv
+
+    st.session_state["active_project_name"] = ""
+    st.session_state["active_project_source"] = "new"
+    st.session_state["cloud_project_name_input"] = ""
+    st.session_state["cloud_confirm_overwrite"] = False
+    for stale_key in ("docx_bytes", "docx_fp", "excel_bytes", "excel_fp", "report_charts", "report_charts_fp"):
+        st.session_state.pop(stale_key, None)
+
+
+def _apply_project_payload(payload: dict, project_name: str = "", source: str = "cloud") -> None:
     """Restore a complete saved project into session_state BEFORE any widgets are rendered."""
     if not isinstance(payload, dict):
         return
+
+    _clear_dynamic_widget_keys()
+    for _wk, _wv in _DEFAULT_WIDGET_STATE.items():
+        st.session_state[_wk] = _wv
 
     tpl_saved = str(payload.get("selected_tpl_key", initial_tpl_key))
     if tpl_saved in tpl_keys:
@@ -392,58 +483,54 @@ def _apply_project_payload(payload: dict, project_name: str = "") -> None:
     if "include_appendix" in pr_meta:
         st.session_state["w_include_appendix"] = bool(pr_meta["include_appendix"])
 
-    if project_name:
-        st.session_state["active_project_name"] = project_name
-        st.session_state["cloud_project_name_input"] = project_name
+    clean_proj_name = str(project_name or "").strip()
+    if source == "cloud":
+        st.session_state["active_project_name"] = clean_proj_name
+        st.session_state["active_project_source"] = "cloud"
+        st.session_state["cloud_project_name_input"] = clean_proj_name
+    else:
+        # Imported JSON starts as a new unsaved draft so it never silently overwrites a previous cloud project
+        existing_cloud = {
+            str(r.get("project_name", "")).strip()
+            for r in st.session_state.get("cloud_projects_cache", [])
+            if isinstance(r, dict)
+        }
+        suggested_name = clean_proj_name
+        if suggested_name and suggested_name in existing_cloud:
+            suffix = 2
+            while f"{suggested_name}_{suffix}" in existing_cloud:
+                suffix += 1
+            suggested_name = f"{suggested_name}_{suffix}"
+        st.session_state["active_project_name"] = ""
+        st.session_state["active_project_source"] = "imported"
+        st.session_state["cloud_project_name_input"] = suggested_name
+        st.session_state["uploader_ver"] = int(st.session_state.get("uploader_ver", 0)) + 1
 
+    st.session_state["cloud_confirm_overwrite"] = False
     # Clear previously generated export files so fresh exports are generated for the loaded project
     for stale_key in ("docx_bytes", "docx_fp", "excel_bytes", "excel_fp", "report_charts", "report_charts_fp"):
         st.session_state.pop(stale_key, None)
 
 
-# Apply any pending project load BEFORE instantiating widgets
+# Apply any pending New Project reset or Project Load BEFORE instantiating widgets
+if st.session_state.pop("pending_new_project", False):
+    _reset_to_new_project(initial_tpl_key)
+    st.session_state["cloud_status_notice"] = "Started a new blank project."
+
 if "pending_load_payload" in st.session_state:
     _pending_data = st.session_state.pop("pending_load_payload")
     _pending_name = str(st.session_state.pop("pending_load_name", ""))
-    _apply_project_payload(_pending_data, _pending_name)
-    st.session_state["cloud_status_notice"] = f"Loaded project '{_pending_name}' successfully."
+    _pending_source = str(st.session_state.pop("pending_load_source", "cloud"))
+    _apply_project_payload(_pending_data, _pending_name, source=_pending_source)
+    if _pending_source == "cloud":
+        st.session_state["cloud_status_notice"] = f"Loaded cloud project '{_pending_name}' successfully."
+    else:
+        _sug = st.session_state.get("cloud_project_name_input", _pending_name)
+        st.session_state["cloud_status_notice"] = (
+            f"Imported JSON '{_pending_name}' as a new draft ('{_sug}'). Click 'Save to Cloud' to store it separately."
+        )
 
 
-# Initialize stable sidebar / proposal defaults once in session_state (prevents Streamlit default-value warnings)
-_DEFAULT_WIDGET_STATE = {
-    "w_system_mode": SYSTEM_MODES[0],
-    "w_batt_sizing_mode": BATT_SIZING_MODES[0],
-    "w_inv_ratio_profile": "2x Inverter (Standard)",
-    "w_batt_preset_name": batt_names[0] if batt_names else "",
-    "w_batt_len_m": 3.0,
-    "w_panel_preset_name": panel_names[0] if panel_names else "",
-    "w_t_amb_min": -5.0,
-    "w_t_amb_max": 45.0,
-    "w_inv_preset_name": inv_names[0] if inv_names else "",
-    "w_check_all_active_peak": True,
-    "w_dc_len_m": 20.0,
-    "w_ac_len_m": 15.0,
-    "w_psh": 5.0,
-    "w_diversity": 0.75,
-    "w_pf": 0.90,
-    "w_inv_eff": 0.94,
-    "w_safety_margin": 1.15,
-    "cloud_buffer_pct_input": 15.0,
-    "scen_vfd_surge_cap": 1.5,
-    "scen_include_ups": True,
-    "scen_ups_hours": 6.0,
-    "w_prop_client_name": "",
-    "w_prop_project_title": "",
-    "w_prop_location": "",
-    "w_prop_contact": "",
-    "w_prop_number": "",
-    "w_prop_date": "1405/09/14",
-    "w_prop_excluded_fa": "Central Chiller",
-    "w_included_solar_cable_m": 50,
-    "w_gen_range_pct": 6,
-    "w_prepared_by": "",
-    "w_include_appendix": False,
-}
 for _wk, _wv in _DEFAULT_WIDGET_STATE.items():
     if _wk not in st.session_state:
         st.session_state[_wk] = _wv
@@ -462,8 +549,12 @@ def _on_template_change():
 
 
 st.title("Solar PV, Inverter, Battery & Proposal Generator")
-if st.session_state.get("active_project_name"):
+if st.session_state.get("active_project_source") == "cloud" and st.session_state.get("active_project_name"):
     st.caption(f"Active Cloud Project: **{st.session_state['active_project_name']}**")
+elif st.session_state.get("active_project_source") == "imported":
+    st.caption(
+        f"Imported Draft (Not saved to Cloud yet): **{st.session_state.get('cloud_project_name_input', 'Untitled')}**"
+    )
 if st.session_state.get("cloud_status_notice"):
     st.success(st.session_state.pop("cloud_status_notice"))
 
@@ -1828,9 +1919,13 @@ with cloud_sidebar_box:
         if "cloud_project_name_input" not in st.session_state:
             st.session_state["cloud_project_name_input"] = st.session_state.get("active_project_name", "")
 
+        if st.button("New Project (Reset Workspace)", use_container_width=True):
+            st.session_state["pending_new_project"] = True
+            st.rerun()
+
         proj_name_in = st.text_input(
             "Project Name",
-            placeholder="e.g. Lavasan_Villa_119911011",
+            placeholder="e.g. Darbandi_NorthTehran_4Unit",
             key="cloud_project_name_input",
         )
 
@@ -1843,23 +1938,55 @@ with cloud_sidebar_box:
                     st.session_state["cloud_projects_cache"] = []
                     st.session_state["cloud_last_error"] = str(exc)
 
+            saved_rows = st.session_state.get("cloud_projects_cache", [])
+            existing_names = {
+                str(r.get("project_name", "")).strip()
+                for r in saved_rows
+                if isinstance(r, dict) and r.get("project_name")
+            }
+            clean_target = proj_name_in.strip()
+            active_cloud_name = (
+                st.session_state.get("active_project_name", "")
+                if st.session_state.get("active_project_source") == "cloud"
+                else ""
+            )
+            name_collision = bool(clean_target) and (clean_target in existing_names) and (clean_target != active_cloud_name)
+
+            confirm_overwrite = False
+            if name_collision:
+                st.warning(
+                    f"Project '{clean_target}' already exists in Cloud. Rename it to save separately, or confirm overwrite below."
+                )
+                confirm_overwrite = st.checkbox(
+                    "Overwrite existing cloud project",
+                    value=False,
+                    key="cloud_confirm_overwrite",
+                )
+
             c_save, c_ref = st.columns([1.6, 1.0])
-            if c_save.button("Save to Cloud", type="primary", use_container_width=True):
-                if not proj_name_in.strip():
+            if c_save.button(
+                "Save to Cloud",
+                type="primary",
+                disabled=(name_collision and not confirm_overwrite),
+                use_container_width=True,
+            ):
+                if not clean_target:
                     st.warning("Enter a project name before saving.")
                 else:
                     try:
                         save_project(
-                            project_name=proj_name_in.strip(),
+                            project_name=clean_target,
                             payload=current_project_payload,
                             client_name=prop_client_name,
                             location=prop_location,
                             summary=live_project_summary,
                         )
-                        st.session_state["active_project_name"] = proj_name_in.strip()
+                        st.session_state["active_project_name"] = clean_target
+                        st.session_state["active_project_source"] = "cloud"
+                        st.session_state["cloud_confirm_overwrite"] = False
                         st.session_state["cloud_projects_cache"] = list_projects()
                         st.session_state["cloud_last_error"] = ""
-                        st.success(f"Saved '{proj_name_in.strip()}' to cloud.")
+                        st.success(f"Saved '{clean_target}' to cloud.")
                     except Exception as exc:
                         st.error(f"Save failed: {exc}")
 
@@ -1894,6 +2021,7 @@ with cloud_sidebar_box:
                         if rec and isinstance(rec.get("payload"), dict):
                             st.session_state["pending_load_payload"] = rec["payload"]
                             st.session_state["pending_load_name"] = chosen_proj
+                            st.session_state["pending_load_source"] = "cloud"
                             st.rerun()
                         else:
                             st.error("Project record not found or payload is invalid.")
@@ -1907,6 +2035,7 @@ with cloud_sidebar_box:
                         st.session_state["cloud_projects_cache"] = list_projects()
                         if st.session_state.get("active_project_name") == chosen_proj:
                             st.session_state["active_project_name"] = ""
+                            st.session_state["active_project_source"] = "new"
                         st.success(f"Deleted '{chosen_proj}'.")
                         st.rerun()
                     except Exception as exc:
@@ -1934,13 +2063,18 @@ with cloud_sidebar_box:
             mime="application/json",
             use_container_width=True,
         )
-        uploaded_json = st.file_uploader("Import Project (.json)", type=["json"], key="local_json_uploader")
+        uploaded_json = st.file_uploader(
+            "Import Project (.json)",
+            type=["json"],
+            key=f"local_json_uploader_{st.session_state['uploader_ver']}",
+        )
         if uploaded_json is not None:
-            if st.button("Load Uploaded JSON", use_container_width=True):
+            if st.button("Load Uploaded JSON as New Draft", use_container_width=True):
                 try:
                     loaded_obj = json.loads(uploaded_json.getvalue().decode("utf-8"))
                     st.session_state["pending_load_payload"] = loaded_obj
                     st.session_state["pending_load_name"] = Path(uploaded_json.name).stem
+                    st.session_state["pending_load_source"] = "json"
                     st.rerun()
                 except Exception as exc:
                     st.error(f"Invalid JSON file: {exc}")
