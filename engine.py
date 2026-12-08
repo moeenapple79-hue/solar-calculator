@@ -1728,6 +1728,647 @@ def build_ups_scenario_comparison(
     return ups_df, results, ups_meta
 
 
+def recalc_package_downstream(
+    loads_df: pd.DataFrame,
+    meters_df: pd.DataFrame,
+    system_mode: str,
+    inv_kw: float,
+    batt_kwh: float,
+    panels_count: int,
+    panel_watt: float,
+    panel_spec: dict,
+    inverter_presets: list,
+    ac_is_3p: bool,
+    psh: float,
+    pr: float,
+    diversity: float,
+    pf: float,
+    inv_eff: float,
+    safety_margin: float,
+    phase_share_ratio: float,
+    inv_surge_factor: float,
+    storage_hours: float,
+    cloud_buffer_pct: float,
+    dod: float,
+    batt_eff: float,
+    max_c_rate: float,
+    batt_voltage: float,
+    t_amb_min: float,
+    t_amb_max: float,
+    cell_temp_rise: float,
+    area_factor: float,
+    dc_len_m: float,
+    dc_max_vd_pct: float,
+    batt_len_m: float,
+    batt_max_vd_pct: float,
+    ac_len_m: float,
+    ac_max_vd_pct: float,
+    ac_conductor: str,
+    has_lps: bool,
+) -> dict:
+    """
+    Fully recalculate MPPT stringing, phase balance, cables, protection (BoS),
+    usable battery energy, autonomy, and PV balance for a specific (or manually overridden)
+    commercial equipment package: (inv_kw, batt_kwh, panels_count, panel_watt).
+    """
+    is_no_pv = (system_mode == "Backup Only / UPS (No PV)") or (int(panels_count) <= 0)
+    is_no_batt = (system_mode == "On-Grid (No Battery)") or (float(batt_kwh) <= 0.0)
+    off_grid_mode = system_mode == "Off-Grid (All Loads)"
+
+    active = loads_df[loads_df["Select"]].copy() if (loads_df is not None and not loads_df.empty) else pd.DataFrame()
+    running_kw = (active["Qty"] * active["Power (W)"]).sum() / 1000.0 if not active.empty else 0.0
+    effective_kw = running_kw * diversity
+    daily_kwh = (active["Qty"] * active["Power (W)"] * active["Hours/Day"]).sum() / 1000.0 if not active.empty else 0.0
+
+    # Scale panel current proportionally if user overrides panel wattage from preset
+    base_watt = float(panel_spec.get("watt", 700.0)) or 700.0
+    watt_scale = float(panel_watt) / base_watt if base_watt > 0 else 1.0
+    panel_voc = float(panel_spec.get("voc", 48.3))
+    panel_vmp = float(panel_spec.get("vmp", 40.4))
+    panel_imp = float(panel_spec.get("imp", 17.3)) * watt_scale
+    panel_isc = float(panel_spec.get("isc", 18.3)) * watt_scale
+    beta_voc = float(panel_spec.get("beta_voc", -0.25))
+    beta_vmp = float(panel_spec.get("beta_vmp", -0.30))
+    panel_len = float(panel_spec.get("length_m", 2.384))
+    panel_wid = float(panel_spec.get("width_m", 1.303))
+
+    matched_inv = match_auto_inverter_mppt(float(inv_kw), inverter_presets, ac_is_3p=ac_is_3p)
+    inv_vdc_max = float(matched_inv["vdc_max"])
+    mppt_vmin = float(matched_inv["mppt_vmin"])
+    mppt_vmax = float(matched_inv["mppt_vmax"])
+    num_mppts = int(matched_inv["num_mppts"])
+    max_str_per_mppt = int(matched_inv["max_str_per_mppt"])
+    mppt_imp_max = float(matched_inv["imp_max"])
+    mppt_isc_max = float(matched_inv["isc_max"])
+
+    v_bounds = calc_string_voltage_bounds(
+        panel_voc,
+        panel_vmp,
+        beta_voc,
+        beta_vmp,
+        t_amb_min,
+        t_amb_max,
+        cell_temp_rise,
+        inv_vdc_max,
+        mppt_vmin,
+        mppt_vmax,
+    )
+
+    installed_panels = 0 if is_no_pv else int(panels_count)
+    installed_pv_kwp = (installed_panels * float(panel_watt)) / 1000.0
+    pv_daily_gen_kwh = 0.0 if is_no_pv else (installed_pv_kwp * psh * pr)
+    dc_ac_ratio = (installed_pv_kwp / float(inv_kw)) if (not is_no_pv and float(inv_kw) > 0) else 0.0
+    net_area_m2 = installed_panels * panel_len * panel_wid
+    req_roof_m2 = net_area_m2 * area_factor
+    pergola_roof_m2 = net_area_m2 * 1.15
+
+    mppt_df = pd.DataFrame()
+    mppt_criticals = []
+    mppt_warnings = []
+    total_strings = 0
+    panels_per_string = 0
+    mppt_feasible = True
+
+    if not is_no_pv and installed_panels > 0:
+        total_strings, panels_per_string, mppt_feasible = suggest_stringing(
+            installed_panels,
+            v_bounds["n_min_vmp"],
+            v_bounds["n_max_voc"],
+            num_mppts,
+            max_str_per_mppt,
+            panel_imp,
+            panel_isc,
+            mppt_imp_max,
+            mppt_isc_max,
+        )
+        # If exact panel count isn't evenly divisible by suggested string count, note exact layout
+        if total_strings * panels_per_string != installed_panels and total_strings > 0:
+            # Find best string count that stays inside [n_min, n_max] with balanced uneven split (e.g. 12+11=23)
+            max_str = num_mppts * max_str_per_mppt
+            best_s = None
+            for ts in range(1, max_str + 1):
+                lo_p = installed_panels // ts
+                hi_p = math.ceil(installed_panels / ts)
+                if lo_p >= v_bounds["n_min_vmp"] and hi_p <= v_bounds["n_max_voc"]:
+                    busiest = math.ceil(ts / num_mppts)
+                    isc_v = (busiest * panel_isc) > mppt_isc_max
+                    imp_v = (busiest * panel_imp) > mppt_imp_max
+                    score = (isc_v, imp_v, hi_p - lo_p, busiest)
+                    if best_s is None or score < best_s[0]:
+                        best_s = (score, ts, hi_p)
+            if best_s is not None:
+                total_strings, panels_per_string = best_s[1], best_s[2]
+                mppt_feasible = True
+                mppt_warnings.append(
+                    f"Manual count ({installed_panels} panels) uses uneven string lengths across {total_strings} strings "
+                    f"(max {panels_per_string} panels/string); connect each distinct string length to a separate MPPT."
+                )
+
+        mppt_df, mppt_criticals, eval_warns = evaluate_mppt_table(
+            total_strings,
+            panels_per_string,
+            num_mppts,
+            max_str_per_mppt,
+            float(panel_watt),
+            panel_imp,
+            panel_isc,
+            v_bounds,
+            inv_vdc_max,
+            mppt_vmin,
+            mppt_vmax,
+            mppt_imp_max,
+            mppt_isc_max,
+        )
+        mppt_warnings.extend(eval_warns)
+
+    summary_df, phase_df, unassigned, max_req_meter_inv_kva = balance_loads(
+        loads_df,
+        meters_df,
+        diversity,
+        pf,
+        phase_share_ratio,
+        float(inv_kw),
+        safety_margin,
+        off_grid_mode,
+        inv_surge_factor=inv_surge_factor,
+    )
+
+    eff_cloud = 0.0 if is_no_pv else cloud_buffer_pct
+    sp = calc_load_energy_split(active, storage_hours, system_mode, cloud_buffer_pct=eff_cloud)
+    b_items = active.copy() if off_grid_mode else (active[active["Critical"]].copy() if not active.empty else pd.DataFrame())
+    backup_peak_kw = ((b_items["Qty"] * b_items["Power (W)"]).sum() / 1000.0) * diversity if not b_items.empty else 0.0
+
+    batt_ah = (float(batt_kwh) * 1000.0) / batt_voltage if (not is_no_batt and batt_voltage > 0) else 0.0
+    usable_batt_kwh = float(batt_kwh) * dod * batt_eff * inv_eff if not is_no_batt else 0.0
+    max_batt_cont_kw = float(batt_kwh) * max_c_rate if not is_no_batt else 0.0
+    autonomy_at_backup_peak_h = (usable_batt_kwh / backup_peak_kw) if (backup_peak_kw > 0 and usable_batt_kwh > 0) else 0.0
+    pv_day_plus_recharge_kwh = (
+        sp["total_day_kwh"] + (sp["backed_single_night_kwh"] / batt_eff if batt_eff > 0 else 0.0)
+        if (not is_no_pv and not is_no_batt)
+        else sp["total_day_kwh"]
+    )
+    pv_balance_delta_kwh = 0.0 if is_no_pv else (pv_daily_gen_kwh - pv_day_plus_recharge_kwh)
+
+    cable_df, prot_df, bos_notes = calc_cables_and_protection(
+        installed_panels,
+        total_strings,
+        panels_per_string,
+        num_mppts,
+        panel_imp,
+        panel_isc,
+        v_bounds,
+        dc_len_m,
+        dc_max_vd_pct,
+        system_mode,
+        backup_peak_kw,
+        inv_eff,
+        batt_voltage,
+        batt_len_m,
+        batt_max_vd_pct,
+        float(inv_kw),
+        ac_is_3p,
+        pf,
+        phase_share_ratio,
+        ac_len_m,
+        ac_max_vd_pct,
+        ac_conductor,
+        has_lps,
+    )
+
+    return {
+        "inv_kw": float(inv_kw),
+        "batt_kwh": float(batt_kwh),
+        "batt_ah": batt_ah,
+        "usable_batt_kwh": usable_batt_kwh,
+        "max_batt_cont_kw": max_batt_cont_kw,
+        "autonomy_h": autonomy_at_backup_peak_h,
+        "installed_panels": installed_panels,
+        "panel_watt": float(panel_watt),
+        "installed_pv_kwp": installed_pv_kwp,
+        "pv_daily_gen_kwh": pv_daily_gen_kwh,
+        "dc_ac_ratio": dc_ac_ratio,
+        "net_area_m2": net_area_m2,
+        "req_roof_m2": req_roof_m2,
+        "pergola_roof_m2": pergola_roof_m2,
+        "total_strings": total_strings,
+        "panels_per_string": panels_per_string,
+        "num_mppts": num_mppts,
+        "v_bounds": v_bounds,
+        "matched_inv": matched_inv,
+        "mppt_feasible": mppt_feasible,
+        "mppt_df": mppt_df,
+        "mppt_criticals": mppt_criticals,
+        "mppt_warnings": mppt_warnings,
+        "summary_df": summary_df,
+        "phase_df": phase_df,
+        "unassigned": unassigned,
+        "max_req_meter_inv_kva": max_req_meter_inv_kva,
+        "cable_df": cable_df,
+        "prot_df": prot_df,
+        "bos_notes": bos_notes,
+        "energy_split": sp,
+        "backup_peak_kw": backup_peak_kw,
+        "running_kw": running_kw,
+        "effective_kw": effective_kw,
+        "daily_kwh": daily_kwh,
+        "pv_day_plus_recharge_kwh": pv_day_plus_recharge_kwh,
+        "pv_balance_delta_kwh": pv_balance_delta_kwh,
+    }
+
+
+def build_detailed_audit_df(
+    tpl_label: str,
+    system_mode: str,
+    is_override: bool,
+    psh: float,
+    inv_eff: float,
+    soiling: float,
+    temp_factor: float,
+    cloud_factor: float,
+    wiring_factor: float,
+    pr: float,
+    t_amb_min: float,
+    t_amb_max: float,
+    cell_temp_rise: float,
+    diversity: float,
+    pf: float,
+    safety_margin: float,
+    running_kw: float,
+    effective_kw: float,
+    max_surge_delta_kw: float,
+    peak_surge_kw: float,
+    max_motor_surge_kw: float,
+    design_daily_kwh: float,
+    energy_split: dict,
+    storage_hours: float,
+    cloud_buffer_pct: float,
+    pv_kwp_req: float,
+    req_panels: int,
+    installed_panels: int,
+    panel_watt: float,
+    installed_pv_kwp: float,
+    pv_daily_gen_kwh: float,
+    pv_day_plus_recharge_kwh: float,
+    pv_balance_delta_kwh: float,
+    dc_ac_ratio: float,
+    max_dc_ac_ratio: float,
+    v_bounds: dict,
+    inv_vdc_max: float,
+    mppt_vmin: float,
+    mppt_vmax: float,
+    total_strings: int,
+    panels_per_string: int,
+    net_area_m2: float,
+    req_roof_m2: float,
+    area_factor: float,
+    req_inv_cont_kva: float,
+    req_inv_full_peak_kva: float,
+    req_inv_sys_surge_kva: float,
+    req_inv_motor_surge_kva: float,
+    max_req_meter_inv_kva: float,
+    req_inv_pv_kva: float,
+    rec_inv_kva: float,
+    inv_sizing_driver: str,
+    final_inv_kw: float,
+    inv_surge_factor: float,
+    phase_share_ratio: float,
+    check_all_active_peak: bool,
+    ac_is_3p: bool,
+    dod: float,
+    batt_eff: float,
+    max_c_rate: float,
+    batt_voltage: float,
+    backup_peak_kw: float,
+    batt_kwh_energy: float,
+    batt_kwh_power: float,
+    batt_kwh_inv_ratio: float,
+    inv_ratio_mult: float,
+    batt_sizing_mode: str,
+    batt_sizing_driver: str,
+    final_batt_kwh: float,
+    final_batt_ah: float,
+    usable_batt_kwh: float,
+    max_batt_cont_kw: float,
+    dc_len_m: float,
+    batt_len_m: float,
+    ac_len_m: float,
+    scenario_meta: dict,
+    scen_include_vfd: bool,
+    scen_vfd_surge: float,
+    ups_meta: dict | None = None,
+) -> pd.DataFrame:
+    """
+    Build a comprehensive, step-by-step Engineering Audit Trail DataFrame containing
+    explicit algebraic formulas, substituted numerical calculations, results, and checks.
+    """
+    is_no_pv = (system_mode == "Backup Only / UPS (No PV)") or (installed_panels <= 0)
+    is_no_batt = (system_mode == "On-Grid (No Battery)") or (final_batt_kwh <= 0)
+    safe_pf = pf if pf > 0 else 1.0
+    denom_batt = dod * batt_eff * inv_eff
+    t_cell_max = t_amb_max + cell_temp_rise
+    str_voc_cold = panels_per_string * v_bounds.get("voc_cold", 0.0) if panels_per_string > 0 else 0.0
+    str_vmp_hot = panels_per_string * v_bounds.get("vmp_hot", 0.0) if panels_per_string > 0 else 0.0
+    autonomy_h = (usable_batt_kwh / backup_peak_kw) if (backup_peak_kw > 0 and usable_batt_kwh > 0) else 0.0
+
+    rows = [
+        # --- 1. Site & Climate ---
+        {
+            "Section": "1. Site & Performance Ratio",
+            "Parameter": "Project Profile & Architecture",
+            "Engineering Formula": "Selected Template + System Mode + Spec Source",
+            "Substituted Calculation": f"{tpl_label} | {system_mode} | {'Manual Proposal Override' if is_override else 'Auto Engineering Sizing'}",
+            "Result": f"{'3-Phase 400V' if ac_is_3p else '1-Phase 230V'} | PSH = {psh:.2f} h/d",
+            "Engineering Note / Check": f"Diversity={diversity:.2f}, PF={pf:.2f}, Margin=x{safety_margin:.2f}",
+        },
+        {
+            "Section": "1. Site & Performance Ratio",
+            "Parameter": "System Performance Ratio (PR)",
+            "Engineering Formula": "PR = eta_inv * f_soil * f_temp * f_cloud * f_wire",
+            "Substituted Calculation": f"{inv_eff:.2f} * {soiling:.2f} * {temp_factor:.2f} * {cloud_factor:.2f} * {wiring_factor:.2f}",
+            "Result": f"{pr:.4f} ({pr * 100:.1f}%)",
+            "Engineering Note / Check": "Accounts for inverter, soiling, heat, cloud & DC/AC wiring losses",
+        },
+        {
+            "Section": "1. Site & Performance Ratio",
+            "Parameter": "Extreme Cell Operating Temperatures",
+            "Engineering Formula": "T_min = T_amb,min ; T_cell,max = T_amb,max + dT_cell",
+            "Substituted Calculation": f"T_min = {t_amb_min:g} C ; T_cell,max = {t_amb_max:g} + {cell_temp_rise:g} = {t_cell_max:g} C",
+            "Result": f"{t_amb_min:g} C to {t_cell_max:g} C",
+            "Engineering Note / Check": "Used for winter Voc over-voltage & summer Vmp under-voltage checks",
+        },
+
+        # --- 2. Load Aggregation ---
+        {
+            "Section": "2. Load & Peak Analysis",
+            "Parameter": "Total Connected Active Power (P_conn)",
+            "Engineering Formula": "P_conn = Sum(Qty_i * P_i) / 1000",
+            "Substituted Calculation": f"Sum of all selected loads = {running_kw:.2f} kW",
+            "Result": f"{running_kw:.2f} kW",
+            "Engineering Note / Check": "Worst-case 100% simultaneous load if every selected circuit runs at once",
+        },
+        {
+            "Section": "2. Load & Peak Analysis",
+            "Parameter": "Diversified Continuous Power (P_eff)",
+            "Engineering Formula": "P_eff = P_conn * Diversity_Factor",
+            "Substituted Calculation": f"{running_kw:.2f} kW * {diversity:.2f}",
+            "Result": f"{effective_kw:.2f} kW",
+            "Engineering Note / Check": "Realistic simultaneous operating load under normal occupancy",
+        },
+        {
+            "Section": "2. Load & Peak Analysis",
+            "Parameter": "System Peak Power with Motor Surge",
+            "Engineering Formula": "P_peak = P_eff + max[P_i * (Surge_i - 1)]",
+            "Substituted Calculation": f"{effective_kw:.2f} kW + {max_surge_delta_kw:.2f} kW (Single heaviest motor peak: {max_motor_surge_kw:.2f} kW)",
+            "Result": f"{peak_surge_kw:.2f} kW",
+            "Engineering Note / Check": "Assumes heaviest motor starts while diversified base load is running",
+        },
+        {
+            "Section": "2. Load & Peak Analysis",
+            "Parameter": "Total Daily Energy Demand (E_daily)",
+            "Engineering Formula": "E_daily = Sum(Qty_i * P_i * Hours_i) / 1000",
+            "Substituted Calculation": f"Day={energy_split['total_day_kwh']:.2f} + Eve(18-24)={energy_split['total_evening_kwh']:.2f} + Late(00-06)={energy_split['total_late_night_kwh']:.2f}",
+            "Result": f"{design_daily_kwh:.2f} kWh/day",
+            "Engineering Note / Check": "Calibrated against per-load Usage Windows",
+        },
+
+        # --- 3. Time-of-Day & Backup Energy ---
+        {
+            "Section": "3. Backup Energy Split",
+            "Parameter": "Raw AC Battery Energy Need (E_batt,raw)",
+            "Engineering Formula": "E_batt,raw = E_eve,backed + E_late,backed + E_extra + E_day,backed * CloudBuf%",
+            "Substituted Calculation": (
+                f"{energy_split['backed_evening_kwh']:.2f} + {energy_split['backed_late_night_kwh']:.2f} + "
+                f"{energy_split['backed_extra_autonomy_kwh']:.2f} + {energy_split['cloud_buffer_kwh']:.2f}"
+            ),
+            "Result": f"{energy_split['backup_required_kwh_raw']:.2f} kWh (AC)",
+            "Engineering Note / Check": f"Backup window = {storage_hours:g} h | Daytime cloud reserve = {cloud_buffer_pct:g}%",
+        },
+
+        # --- 4. PV Array, MPPT & Roof ---
+        {
+            "Section": "4. PV Array & MPPT",
+            "Parameter": "Theoretical Required PV Array (P_pv,req)",
+            "Engineering Formula": "P_pv,req = [E_daily / (PSH * PR)] * Safety_Margin",
+            "Substituted Calculation": (
+                "No PV (UPS Mode)"
+                if is_no_pv
+                else f"[{design_daily_kwh:.2f} / ({psh:.2f} * {pr:.4f})] * {safety_margin:.2f} = {pv_kwp_req:.2f} kWp ({req_panels} panels)"
+            ),
+            "Result": "0.00 kWp" if is_no_pv else f"{pv_kwp_req:.2f} kWp ({req_panels} pcs)",
+            "Engineering Note / Check": "Required for 100% solar self-sufficiency before roof constraints",
+        },
+        {
+            "Section": "4. PV Array & MPPT",
+            "Parameter": "Installed / Proposed PV Array & Yield",
+            "Engineering Formula": "P_inst = N_inst * W_p / 1000 ; E_gen = P_inst * PSH * PR",
+            "Substituted Calculation": (
+                "No PV installed"
+                if is_no_pv
+                else f"{installed_panels} * {panel_watt:g}W / 1000 = {installed_pv_kwp:.2f} kWp ; {installed_pv_kwp:.2f} * {psh:.2f} * {pr:.4f} = {pv_daily_gen_kwh:.1f} kWh/d"
+            ),
+            "Result": "None (UPS)" if is_no_pv else f"{installed_pv_kwp:.2f} kWp | {pv_daily_gen_kwh:.1f} kWh/d",
+            "Engineering Note / Check": (
+                "Grid-charged UPS"
+                if is_no_pv
+                else f"DC/AC = {dc_ac_ratio:.2f} | PV Day+Recharge Balance = {pv_balance_delta_kwh:+.1f} kWh/d"
+            ),
+        },
+        {
+            "Section": "4. PV Array & MPPT",
+            "Parameter": "String Voltage Window (Cold Voc / Hot Vmp)",
+            "Engineering Formula": "N_max = floor(Vdc_max / Voc_cold) ; N_min = ceil(Vmppt_min / Vmp_hot)",
+            "Substituted Calculation": (
+                "N/A (No PV)"
+                if is_no_pv
+                else (
+                    f"Voc@{t_amb_min:g}C={v_bounds.get('voc_cold', 0):.2f}V -> N_max={v_bounds.get('n_max_voc', 0)} ; "
+                    f"Vmp@{t_cell_max:g}C={v_bounds.get('vmp_hot', 0):.2f}V -> N_min={v_bounds.get('n_min_vmp', 0)}"
+                )
+            ),
+            "Result": "N/A" if is_no_pv else f"{total_strings} str x {panels_per_string} pcs (Valid: {v_bounds.get('n_min_vmp', 0)}-{v_bounds.get('n_max_voc', 0)})",
+            "Engineering Note / Check": (
+                "No PV strings"
+                if is_no_pv
+                else f"String Cold Voc={str_voc_cold:.1f}V (<{inv_vdc_max:.0f}V) | Hot Vmp={str_vmp_hot:.1f}V ({mppt_vmin:.0f}-{mppt_vmax:.0f}V)"
+            ),
+        },
+        {
+            "Section": "4. PV Array & MPPT",
+            "Parameter": "Required Roof Footprint (Flat Rows vs. Pergola)",
+            "Engineering Formula": "A_net = N * L * W ; A_flat = A_net * 1.85 ; A_pergola ~ A_net * 1.15",
+            "Substituted Calculation": (
+                "0 m2 (No PV)"
+                if is_no_pv
+                else f"Net={net_area_m2:.1f} m2 ; Flat Rows (x{area_factor:.2f})={req_roof_m2:.1f} m2 ; Pergola (x1.15)={net_area_m2 * 1.15:.1f} m2"
+            ),
+            "Result": "0 m2" if is_no_pv else f"{req_roof_m2:.1f} m2 (Pergola: {net_area_m2 * 1.15:.1f} m2)",
+            "Engineering Note / Check": "Elevated low-tilt pergola cuts inter-row shading & parapet shadow losses",
+        },
+
+        # --- 5. Inverter Sizing (ALL 6 CRITERIA EXPLICITLY DERIVED) ---
+        {
+            "Section": "5. Inverter Sizing (6 Criteria)",
+            "Parameter": "Criterion 1 — Diversified Continuous Load",
+            "Engineering Formula": "S_cont = (P_eff / PF) * Safety_Margin",
+            "Substituted Calculation": f"({effective_kw:.2f} / {safe_pf:.2f}) * {safety_margin:.2f}",
+            "Result": f"{req_inv_cont_kva:.2f} kVA",
+            "Engineering Note / Check": "Steady-state thermal rating for normal diversified operation",
+        },
+        {
+            "Section": "5. Inverter Sizing (6 Criteria)",
+            "Parameter": "Criterion 2 — Full Connected Peak Floor",
+            "Engineering Formula": "S_full = P_conn / PF  (if Full Connected Peak Check enabled)",
+            "Substituted Calculation": f"{running_kw:.2f} / {safe_pf:.2f}" if check_all_active_peak else "Disabled by user (0.00 kVA)",
+            "Result": f"{req_inv_full_peak_kva:.2f} kVA",
+            "Engineering Note / Check": "Prevents tripping if all selected loads run simultaneously at 100%",
+        },
+        {
+            "Section": "5. Inverter Sizing (6 Criteria)",
+            "Parameter": "Criterion 3 — System Surge Peak",
+            "Engineering Formula": "S_surge = [P_peak_surge / (PF * k_surge)] * Safety_Margin",
+            "Substituted Calculation": f"[{peak_surge_kw:.2f} / ({safe_pf:.2f} * {inv_surge_factor:g})] * {safety_margin:.2f}",
+            "Result": f"{req_inv_sys_surge_kva:.2f} kVA",
+            "Engineering Note / Check": f"Ensures surge stays within inverter {inv_surge_factor:g}x short-term overload rating",
+        },
+        {
+            "Section": "5. Inverter Sizing (6 Criteria)",
+            "Parameter": "Criterion 4 — Heaviest Single Motor Starting",
+            "Engineering Formula": "S_motor = [P_motor,peak / (PF * k_surge)] * Safety_Margin",
+            "Substituted Calculation": f"[{max_motor_surge_kw:.2f} / ({safe_pf:.2f} * {inv_surge_factor:g})] * {safety_margin:.2f}" if max_motor_surge_kw > 0 else "No motor with Surge > 1.5x",
+            "Result": f"{req_inv_motor_surge_kva:.2f} kVA",
+            "Engineering Note / Check": "Checks locked-rotor starting kVA of the single largest inductive motor",
+        },
+        {
+            "Section": "5. Inverter Sizing (6 Criteria)",
+            "Parameter": "Criterion 5 — 3-Phase Unbalance / Per-Phase Surge",
+            "Engineering Formula": "S_3P = max(P_tot, P_ph,max/r_ph, P_ph,surge/(r_ph*k_surge)) / PF * Margin",
+            "Substituted Calculation": f"Per-phase limit r_ph={phase_share_ratio:.2f}, k_surge={inv_surge_factor:g} -> worst meter = {max_req_meter_inv_kva:.2f} kVA",
+            "Result": f"{max_req_meter_inv_kva:.2f} kVA",
+            "Engineering Note / Check": "Protects single-phase leg of a 3-phase inverter from per-phase overload",
+        },
+        {
+            "Section": "5. Inverter Sizing (6 Criteria)",
+            "Parameter": "Criterion 6 — PV Array DC/AC Headroom",
+            "Engineering Formula": "S_pv = P_pv / DC_AC_max",
+            "Substituted Calculation": f"{pv_kwp_req:.2f} / {max_dc_ac_ratio:.2f}" if (not is_no_pv and max_dc_ac_ratio > 0) else "No PV (0.00 kVA)",
+            "Result": f"{req_inv_pv_kva:.2f} kVA",
+            "Engineering Note / Check": f"Keeps PV DC/AC ratio <= {max_dc_ac_ratio:.2f} to avoid midday clipping",
+        },
+        {
+            "Section": "5. Inverter Sizing (6 Criteria)",
+            "Parameter": "Governing Minimum & Final Commercial Inverter",
+            "Engineering Formula": "S_min = max(C1..C6) -> Round Up to Standard kW (or Manual Override)",
+            "Substituted Calculation": f"max({req_inv_cont_kva:.1f}, {req_inv_full_peak_kva:.1f}, {req_inv_sys_surge_kva:.1f}, {req_inv_motor_surge_kva:.1f}, {max_req_meter_inv_kva:.1f}, {req_inv_pv_kva:.1f}) = {rec_inv_kva:.2f} kVA",
+            "Result": f"{final_inv_kw:g} kW ({'Override' if is_override else 'Auto'})",
+            "Engineering Note / Check": f"Governing: {inv_sizing_driver} | Surge Cap ({inv_surge_factor:g}x) = {final_inv_kw * inv_surge_factor:.1f} kW",
+        },
+
+        # --- 6. Battery Sizing (ALL 3 CRITERIA + AUTONOMY) ---
+        {
+            "Section": "6. Battery Bank Sizing",
+            "Parameter": "Criterion A — Night / Outage Energy Autonomy",
+            "Engineering Formula": "C_energy = E_batt,raw / (DoD * eta_batt * eta_inv)",
+            "Substituted Calculation": (
+                "On-Grid (No Battery)"
+                if is_no_batt
+                else f"{energy_split['backup_required_kwh_raw']:.2f} / ({dod:.2f} * {batt_eff:.2f} * {inv_eff:.2f}) = {energy_split['backup_required_kwh_raw']:.2f} / {denom_batt:.4f}"
+            ),
+            "Result": "0.0 kWh" if is_no_batt else f"{batt_kwh_energy:.2f} kWh",
+            "Engineering Note / Check": f"Total usable-to-gross factor = {denom_batt * 100:.1f}%",
+        },
+        {
+            "Section": "6. Battery Bank Sizing",
+            "Parameter": "Criterion B — Continuous Discharge C-Rate Limit",
+            "Engineering Formula": "C_power = (P_backup,peak / eta_inv) / C_rate",
+            "Substituted Calculation": (
+                "On-Grid (No Battery)"
+                if is_no_batt
+                else f"({backup_peak_kw:.2f} / {inv_eff:.2f}) / {max_c_rate:g}"
+            ),
+            "Result": "0.0 kWh" if is_no_batt else f"{batt_kwh_power:.2f} kWh",
+            "Engineering Note / Check": f"Ensures battery BMS can deliver {backup_peak_kw:.2f} kW backup peak safely",
+        },
+        {
+            "Section": "6. Battery Bank Sizing",
+            "Parameter": "Criterion C — Inverter-to-Battery Ratio Package",
+            "Engineering Formula": "C_ratio = P_inv * Ratio_mult",
+            "Substituted Calculation": (
+                "On-Grid (No Battery)"
+                if is_no_batt
+                else f"{final_inv_kw:g} kW * {inv_ratio_mult:g}x"
+            ),
+            "Result": "0.0 kWh" if is_no_batt else f"{batt_kwh_inv_ratio:.2f} kWh",
+            "Engineering Note / Check": f"Sizing method: {batt_sizing_mode}",
+        },
+        {
+            "Section": "6. Battery Bank Sizing",
+            "Parameter": "Final Battery Bank, Ah & Estimated Autonomy",
+            "Engineering Formula": "Ah = C_kwh * 1000 / V ; E_usable = C_kwh * eta_tot ; t = E_usable / P_bk",
+            "Substituted Calculation": (
+                "None"
+                if is_no_batt
+                else (
+                    f"Ah = {final_batt_kwh:.1f}*1000/{batt_voltage:g} = {final_batt_ah:.0f} Ah ; "
+                    f"Usable = {usable_batt_kwh:.1f} kWh ; t = {usable_batt_kwh:.1f}/{backup_peak_kw:.2f} = {autonomy_h:.1f} h"
+                    if backup_peak_kw > 0
+                    else f"Ah = {final_batt_ah:.0f} Ah ; Usable = {usable_batt_kwh:.1f} kWh"
+                )
+            ),
+            "Result": "None" if is_no_batt else f"{final_batt_kwh:.1f} kWh ({final_batt_ah:.0f} Ah @ {batt_voltage:g}V)",
+            "Engineering Note / Check": (
+                "No battery"
+                if is_no_batt
+                else f"Governing: {'Manual Override' if is_override else batt_sizing_driver} | Max Cont. Discharge: {max_batt_cont_kw:.1f} kW | Est. Autonomy: ~{autonomy_h:.1f} h"
+            ),
+        },
+
+        # --- 7. Cables & Protection (BoS) Formulas ---
+        {
+            "Section": "7. Cables & Protection (BoS)",
+            "Parameter": "DC & AC Voltage Drop + Breaker Coordination Rules",
+            "Engineering Formula": "VD_DC = 2*L*I*rho/(S*V) ; I_batt = P/(eta*V_b) ; I_brk >= 1.25 * I_design",
+            "Substituted Calculation": (
+                f"Lengths: PV DC={dc_len_m:g}m (<=1.5% VD), Batt DC={batt_len_m:g}m (<=1.0% VD), AC={ac_len_m:g}m (<=2.0% VD) | "
+                f"AC Feeder sized for {final_inv_kw:g} kW {'3P 400V' if ac_is_3p else '1P 230V'}"
+            ),
+            "Result": "See 'Cables' & 'Protection (BoS)' sheets",
+            "Engineering Note / Check": "All cable ampacities coordinated >= breaker rating (Iz >= In >= 1.25 * Ib)",
+        },
+
+        # --- 8. Scenario Comparison Summary ---
+        {
+            "Section": "8. Scenario Comparison",
+            "Parameter": "Solar Scenarios: Optimized (A) vs. Full DOL (B)" + (" vs. VFD (C)" if scen_include_vfd else ""),
+            "Engineering Formula": "Re-evaluate full sizing engine toggling Heavy/Optional loads & Surge Cap",
+            "Substituted Calculation": (
+                "Heavy Loads: "
+                + (", ".join(scenario_meta.get("heavy_loads", [])) if scenario_meta.get("heavy_loads") else "None")
+                + (f" | VFD Cap={scen_vfd_surge:g}x" if scen_include_vfd else " | VFD Optional (Off)")
+            ),
+            "Result": scenario_meta.get("summary_line", "-"),
+            "Engineering Note / Check": (
+                f"Grid-Only Saves: {scenario_meta.get('inv_saved_a_vs_b_kw', 0):g} kW Inv / "
+                f"{scenario_meta.get('batt_saved_a_vs_b_kwh', 0):.1f} kWh Batt"
+            ),
+        },
+    ]
+
+    if ups_meta:
+        rows.append({
+            "Section": "8. Scenario Comparison",
+            "Parameter": f"UPS-Only Scenarios (No PV): {ups_meta.get('short_hours', 2):g}h vs. {ups_meta.get('long_hours', 6):g}h",
+            "Engineering Formula": "No PV (Grid-Charged) | Economy Essential vs. Comfort vs. Full Load",
+            "Substituted Calculation": f"Short Outage={ups_meta.get('short_hours', 2):g}h ; Extended Outage={ups_meta.get('long_hours', 6):g}h",
+            "Result": ups_meta.get("summary_line", "-"),
+            "Engineering Note / Check": (
+                f"Essential vs. Full Saves: {ups_meta.get('inv_saved_u1_vs_u3_kw', 0):g} kW Inv / "
+                f"{ups_meta.get('batt_saved_u1_vs_u3_kwh', 0):.1f} kWh Batt"
+            ),
+        })
+
+    return pd.DataFrame(rows)
+
+
 def build_excel_report(
     summary_metrics_df: pd.DataFrame,
     loads_df: pd.DataFrame,
@@ -1739,6 +2380,8 @@ def build_excel_report(
     scenario_df: pd.DataFrame | None = None,
     chart_images: dict[str, bytes] | None = None,
     ups_scenario_df: pd.DataFrame | None = None,
+    scenario_results: list[dict] | None = None,
+    ups_results: list[dict] | None = None,
 ) -> bytes:
     output = BytesIO()
     sheets = {
@@ -1756,8 +2399,15 @@ def build_excel_report(
         "Protection (BoS)": prot_df,
     })
 
+    from openpyxl.styles import Border, Side
     header_fill = PatternFill(start_color="1B365D", end_color="1B365D", fill_type="solid")
-    header_font = Font(color="FFFFFF", bold=True)
+    sub_fill = PatternFill(start_color="EBF3FA", end_color="EBF3FA", fill_type="solid")
+    zebra_fill = PatternFill(start_color="F8FAFC", end_color="F8FAFC", fill_type="solid")
+    header_font = Font(color="FFFFFF", bold=True, size=10)
+    bold_font = Font(color="1B365D", bold=True, size=10)
+    body_font = Font(color="1E293B", size=10)
+    thin = Side(style="thin", color="CBD5E1")
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
 
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
         for sheet_name, df in sheets.items():
@@ -1767,45 +2417,193 @@ def build_excel_report(
 
             ws = writer.sheets[safe_name]
             ws.freeze_panes = "A2"
+            ws.row_dimensions[1].height = 24
             for col_idx, col_name in enumerate(out_df.columns, start=1):
                 cell = ws.cell(row=1, column=col_idx)
                 cell.fill = header_fill
                 cell.font = header_font
-                cell.alignment = Alignment(horizontal="center", vertical="center")
+                cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+                cell.border = border
                 max_len = max(
                     [len(str(col_name))] + [len(str(v)) for v in out_df[col_name].tolist()]
                 )
-                ws.column_dimensions[get_column_letter(col_idx)].width = min(max_len + 4, 48)
+                ws.column_dimensions[get_column_letter(col_idx)].width = min(max(max_len + 4, 14), 48)
 
+            for r_idx in range(2, len(out_df) + 2):
+                max_lines = 1
+                for c_idx in range(1, len(out_df.columns) + 1):
+                    c = ws.cell(row=r_idx, column=c_idx)
+                    c.font = bold_font if c_idx == 1 else body_font
+                    if r_idx % 2 == 1:
+                        c.fill = zebra_fill
+                    c.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+                    c.border = border
+                    col_w = ws.column_dimensions[get_column_letter(c_idx)].width or 20
+                    txt_len = len(str(c.value or ""))
+                    max_lines = max(max_lines, int(math.ceil(txt_len / max(col_w - 3, 10))))
+                ws.row_dimensions[r_idx].height = min(max(20, max_lines * 15), 62)
+
+        # ---- Build Dedicated 'Visual Charts' Sheet (index=1) with BOTH Native Excel Charts & High-Res PNG Charts ----
+        ws_charts = writer.book.create_sheet(title="Visual Charts", index=1)
+        ws_charts.views.sheetView[0].showGridLines = False
+        ws_charts.column_dimensions["A"].width = 3
+        ws_charts.column_dimensions["B"].width = 34
+        ws_charts.column_dimensions["C"].width = 16
+        ws_charts.column_dimensions["D"].width = 16
+        ws_charts.column_dimensions["E"].width = 16
+        ws_charts.column_dimensions["F"].width = 18
+
+        cur_row = 2
+
+        # 1) Embed high-resolution Matplotlib PNG charts first (clean visual presentation)
+        png_embedded_count = 0
         if chart_images:
             try:
                 from openpyxl.drawing.image import Image as XLImage
-                ws_charts = writer.book.create_sheet(title="Visual Charts", index=1)
-                ws_charts.views.sheetView[0].showGridLines = False
-                ws_charts.column_dimensions["A"].width = 4
-                ws_charts.column_dimensions["B"].width = 115
-
-                cur_row = 2
                 for chart_title, png_bytes in chart_images.items():
                     if not png_bytes:
                         continue
-                    title_cell = ws_charts.cell(row=cur_row, column=2, value=str(chart_title))
-                    title_cell.fill = header_fill
-                    title_cell.font = Font(color="FFFFFF", bold=True, size=11)
-                    title_cell.alignment = Alignment(horizontal="left", vertical="center")
-                    ws_charts.row_dimensions[cur_row].height = 24
+                    try:
+                        ws_charts.merge_cells(start_row=cur_row, start_column=2, end_row=cur_row, end_column=11)
+                        t_cell = ws_charts.cell(row=cur_row, column=2, value=str(chart_title))
+                        t_cell.fill = header_fill
+                        t_cell.font = Font(color="FFFFFF", bold=True, size=11)
+                        t_cell.alignment = Alignment(horizontal="left", vertical="center")
+                        ws_charts.row_dimensions[cur_row].height = 24
 
-                    img = XLImage(BytesIO(png_bytes))
-                    target_w = 760
-                    if img.width and img.width > target_w:
-                        scale = target_w / float(img.width)
-                        img.width = int(round(img.width * scale))
-                        img.height = int(round(img.height * scale))
-                    ws_charts.add_image(img, f"B{cur_row + 1}")
-                    rows_used = max(18, int(math.ceil((img.height or 360) / 19.5)) + 3)
-                    cur_row += rows_used
+                        img = XLImage(BytesIO(png_bytes))
+                        target_w = 760
+                        if img.width and img.width > target_w:
+                            scale = target_w / float(img.width)
+                            img.width = int(round(img.width * scale))
+                            img.height = int(round(img.height * scale))
+                        ws_charts.add_image(img, f"B{cur_row + 1}")
+                        rows_used = max(18, int(math.ceil((img.height or 360) / 19.5)) + 3)
+                        cur_row += rows_used
+                        png_embedded_count += 1
+                    except Exception:
+                        continue
             except Exception:
                 pass
+
+        # 2) Always add Native Editable Excel Charts (zero Pillow/Matplotlib dependency!)
+        try:
+            from openpyxl.chart import BarChart, Reference
+
+            # Native Chart A: Solar Scenario Comparison (if scenario_results provided)
+            if scenario_results:
+                ws_charts.merge_cells(start_row=cur_row, start_column=2, end_row=cur_row, end_column=6)
+                hdr_c = ws_charts.cell(row=cur_row, column=2, value="Native Excel Chart — Solar Scenarios (Editable Data)")
+                hdr_c.fill = header_fill
+                hdr_c.font = Font(color="FFFFFF", bold=True, size=11)
+                ws_charts.row_dimensions[cur_row].height = 24
+                cur_row += 1
+
+                tbl_start = cur_row
+                for idx_h, h_txt in enumerate(["Scenario", "Inverter (kW)", "PV Array (kWp)", "Battery (kWh)", "Daily Load (kWh)"], start=2):
+                    hc = ws_charts.cell(row=cur_row, column=idx_h, value=h_txt)
+                    hc.fill = sub_fill
+                    hc.font = bold_font
+                    hc.alignment = Alignment(horizontal="center", vertical="center")
+                    hc.border = border
+                cur_row += 1
+
+                for sr in scenario_results:
+                    vals = [
+                        str(sr.get("name", "Scenario")),
+                        round(float(sr.get("proposed_inv_kw", 0.0)), 1),
+                        round(float(sr.get("installed_pv_kwp", 0.0)), 2),
+                        round(float(sr.get("req_batt_kwh", 0.0)), 1),
+                        round(float(sr.get("daily_kwh", 0.0)), 1),
+                    ]
+                    for idx_v, val in enumerate(vals, start=2):
+                        vc = ws_charts.cell(row=cur_row, column=idx_v, value=val)
+                        vc.font = body_font
+                        vc.border = border
+                        vc.alignment = Alignment(horizontal="left" if idx_v == 2 else "center", vertical="center")
+                    cur_row += 1
+                tbl_end = cur_row - 1
+
+                ch_solar = BarChart()
+                ch_solar.type = "col"
+                ch_solar.grouping = "clustered"
+                ch_solar.title = "Solar Scenarios: Inverter (kW), PV (kWp) & Battery (kWh)"
+                ch_solar.y_axis.title = "Capacity (kW / kWp / kWh)"
+                ch_solar.width = 20
+                ch_solar.height = 10
+                data_ref = Reference(ws_charts, min_col=3, max_col=5, min_row=tbl_start, max_row=tbl_end)
+                cats_ref = Reference(ws_charts, min_col=2, min_row=tbl_start + 1, max_row=tbl_end)
+                ch_solar.add_data(data_ref, titles_from_data=True)
+                ch_solar.set_categories(cats_ref)
+                ws_charts.add_chart(ch_solar, f"B{cur_row + 1}")
+                cur_row += 22
+
+            # Native Chart B: UPS-Only Scenarios (if ups_results provided)
+            if ups_results:
+                ws_charts.merge_cells(start_row=cur_row, start_column=2, end_row=cur_row, end_column=5)
+                hdr_u = ws_charts.cell(row=cur_row, column=2, value="Native Excel Chart — UPS-Only Scenarios (No PV)")
+                hdr_u.fill = header_fill
+                hdr_u.font = Font(color="FFFFFF", bold=True, size=11)
+                ws_charts.row_dimensions[cur_row].height = 24
+                cur_row += 1
+
+                u_start = cur_row
+                for idx_h, h_txt in enumerate(["UPS Scenario", "Inverter (kW)", "Battery (kWh)", "Outage (h)"], start=2):
+                    hc = ws_charts.cell(row=cur_row, column=idx_h, value=h_txt)
+                    hc.fill = sub_fill
+                    hc.font = bold_font
+                    hc.alignment = Alignment(horizontal="center", vertical="center")
+                    hc.border = border
+                cur_row += 1
+
+                for ur in ups_results:
+                    vals = [
+                        str(ur.get("name", "UPS")),
+                        round(float(ur.get("proposed_inv_kw", 0.0)), 1),
+                        round(float(ur.get("req_batt_kwh", 0.0)), 1),
+                        round(float(ur.get("storage_hours", 0.0)), 1),
+                    ]
+                    for idx_v, val in enumerate(vals, start=2):
+                        vc = ws_charts.cell(row=cur_row, column=idx_v, value=val)
+                        vc.font = body_font
+                        vc.border = border
+                        vc.alignment = Alignment(horizontal="left" if idx_v == 2 else "center", vertical="center")
+                    cur_row += 1
+                u_end = cur_row - 1
+
+                ch_ups = BarChart()
+                ch_ups.type = "col"
+                ch_ups.grouping = "clustered"
+                ch_ups.title = "UPS-Only Scenarios: Inverter (kW) & Battery (kWh)"
+                ch_ups.y_axis.title = "Capacity (kW / kWh)"
+                ch_ups.width = 20
+                ch_ups.height = 10
+                u_data = Reference(ws_charts, min_col=3, max_col=4, min_row=u_start, max_row=u_end)
+                u_cats = Reference(ws_charts, min_col=2, min_row=u_start + 1, max_row=u_end)
+                ch_ups.add_data(u_data, titles_from_data=True)
+                ch_ups.set_categories(u_cats)
+                ws_charts.add_chart(ch_ups, f"B{cur_row + 1}")
+                cur_row += 22
+
+            # Native Chart C: Per-Phase Load Balance right on the 'Per-Phase (R-S-T)' sheet too!
+            if phase_df is not None and not phase_df.empty and "Per-Phase (R-S-T)" in writer.sheets:
+                ws_ph = writer.sheets["Per-Phase (R-S-T)"]
+                n_ph = len(phase_df)
+                ch_ph = BarChart()
+                ch_ph.type = "bar"
+                ch_ph.grouping = "clustered"
+                ch_ph.title = "Per-Phase Continuous Load vs. Peak w/ Surge (kW)"
+                ch_ph.x_axis.title = "Power (kW)"
+                ch_ph.width = 18
+                ch_ph.height = max(8, n_ph * 1.4)
+                # Columns in phase_df: 1=Meter, 2=Phase, 3=Load (kW), 4=Peak w/ Surge (kW)
+                ph_data = Reference(ws_ph, min_col=3, max_col=4, min_row=1, max_row=n_ph + 1)
+                ph_cats = Reference(ws_ph, min_col=1, max_col=2, min_row=2, max_row=n_ph + 1)
+                ch_ph.add_data(ph_data, titles_from_data=True)
+                ch_ph.set_categories(ph_cats)
+                ws_ph.add_chart(ch_ph, f"A{n_ph + 4}")
+        except Exception:
+            pass
 
     output.seek(0)
     return output.getvalue()

@@ -24,9 +24,11 @@ from cloud_storage import (
 from engine import (
     USAGE_WINDOWS,
     balance_loads,
+    build_detailed_audit_df,
     build_excel_report,
     build_scenario_comparison,
     build_ups_scenario_comparison,
+    recalc_package_downstream,
     calc_cables_and_protection,
     calc_load_energy_split,
     calc_string_voltage_bounds,
@@ -1684,7 +1686,8 @@ with tab_proposal:
     st.caption(
         "By default, proposal equipment specs are locked to **Scenario A (Optimized — Scenario 1)** "
         "rather than the full-load scenario. Enable Manual Override below to customize Inverter, Battery, "
-        "Panel Count, or Panel Wattage directly for the final Word proposal."
+        "Panel Count, or Panel Wattage; MPPT stringing, DC/AC cables, breakers, autonomy, and Excel reports "
+        "will automatically recalculate to match your finalized values."
     )
 
     p_col1, p_col2 = st.columns(2)
@@ -1724,7 +1727,7 @@ with tab_proposal:
         prepared_by = st.text_input("Prepared By", key="w_prepared_by")
 
     st.divider()
-    st.markdown("### Proposal Equipment Sizing (Default: Scenario A — Manual Override Optional)")
+    st.markdown("### Proposal Equipment Sizing (Default: Scenario A — Full Downstream Recalculation)")
 
     ov_head1, ov_head2 = st.columns([2.2, 1.0])
     with ov_head1:
@@ -1799,7 +1802,7 @@ with tab_proposal:
             prop_panels_final = 0
         if is_no_batt:
             prop_batt_kwh_final = 0.0
-        prop_source_caption = "Manual Override Active (Custom Commercial Specs)"
+        prop_source_caption = "Manual Override Active (All Downstream MPPT, Cables & Protection Recalculated)"
     else:
         prop_inv_kw_final = base_prop_inv_kw
         prop_batt_kwh_final = base_prop_batt_kwh
@@ -1807,20 +1810,92 @@ with tab_proposal:
         prop_panel_watt_final = base_prop_panel_watt
         prop_source_caption = f"Auto-Locked to {base_prop_source_label}"
 
-    prop_pv_kwp_final = 0.0 if (is_no_pv or prop_panels_final <= 0) else (prop_panels_final * prop_panel_watt_final) / 1000.0
-    prop_batt_ah_final = (prop_batt_kwh_final * 1000.0) / batt_voltage if (not is_no_batt and batt_voltage > 0) else 0.0
-    prop_pv_daily_gen_kwh = 0.0 if (is_no_pv or prop_pv_kwp_final <= 0) else (prop_pv_kwp_final * psh * pr)
+    # Build loads frame matching Scenario A when auto-locked, or active Tab 1 loads when manually overridden
+    prop_loads_df = loads_clean.copy()
+    if (not prop_manual_override) and selected_heavy_loads and not prop_loads_df.empty:
+        _heavy_set = {str(x).strip() for x in selected_heavy_loads}
+        _mask_h = prop_loads_df["Appliance"].astype(str).str.strip().isin(_heavy_set)
+        prop_loads_df.loc[_mask_h, "Select"] = False
+        prop_loads_df.loc[_mask_h, "Critical"] = False
+
+    # Fully recalculate MPPT stringing, phase caps, cables, breakers, usable battery & autonomy
+    prop_pkg = recalc_package_downstream(
+        loads_df=prop_loads_df,
+        meters_df=meters_clean,
+        system_mode=system_mode,
+        inv_kw=prop_inv_kw_final,
+        batt_kwh=prop_batt_kwh_final,
+        panels_count=prop_panels_final,
+        panel_watt=prop_panel_watt_final,
+        panel_spec=panel_spec_live,
+        inverter_presets=inverter_presets,
+        ac_is_3p=ac_is_3p,
+        psh=psh,
+        pr=pr,
+        diversity=diversity,
+        pf=pf,
+        inv_eff=inv_eff,
+        safety_margin=safety_margin,
+        phase_share_ratio=phase_share_ratio,
+        inv_surge_factor=inv_surge_factor,
+        storage_hours=storage_hours,
+        cloud_buffer_pct=cloud_buffer_pct,
+        dod=dod,
+        batt_eff=batt_eff,
+        max_c_rate=max_c_rate,
+        batt_voltage=batt_voltage,
+        t_amb_min=t_amb_min,
+        t_amb_max=t_amb_max,
+        cell_temp_rise=cell_temp_rise,
+        area_factor=area_factor,
+        dc_len_m=dc_len_m,
+        dc_max_vd_pct=dc_max_vd_pct,
+        batt_len_m=batt_len_m,
+        batt_max_vd_pct=batt_max_vd_pct,
+        ac_len_m=ac_len_m,
+        ac_max_vd_pct=ac_max_vd_pct,
+        ac_conductor=ac_conductor,
+        has_lps=has_lps,
+    )
+
+    prop_pv_kwp_final = prop_pkg["installed_pv_kwp"]
+    prop_batt_ah_final = prop_pkg["batt_ah"]
+    prop_pv_daily_gen_kwh = prop_pkg["pv_daily_gen_kwh"]
 
     daily_gen_min = 0.0 if (is_no_pv or prop_pv_daily_gen_kwh <= 0) else max(0.0, round(prop_pv_daily_gen_kwh * (1.0 - gen_range_pct / 100.0)))
     daily_gen_max = 0.0 if (is_no_pv or prop_pv_daily_gen_kwh <= 0) else max(daily_gen_min, round(prop_pv_daily_gen_kwh * (1.0 + gen_range_pct / 100.0)))
 
     st.info(
         f"**Proposal Source:** {prop_source_caption}  |  "
-        f"**Inverter:** {prop_inv_kw_final:g} kW ({'3P' if ac_is_3p else '1P'})  |  "
-        f"**Battery:** {prop_batt_kwh_final:.1f} kWh ({prop_batt_ah_final:.0f} Ah @ {batt_voltage:g}V)  |  "
+        f"**Inverter:** {prop_inv_kw_final:g} kW ({'3P' if ac_is_3p else '1P'}, Surge Cap: {prop_inv_kw_final * inv_surge_factor:.1f} kW)  |  "
+        f"**Battery:** {prop_batt_kwh_final:.1f} kWh ({prop_batt_ah_final:.0f} Ah @ {batt_voltage:g}V, Usable AC: {prop_pkg['usable_batt_kwh']:.1f} kWh, Autonomy: ~{prop_pkg['autonomy_h']:.1f}h)  |  "
         f"**PV Array:** "
-        + ("None (UPS)" if prop_panels_final <= 0 else f"{prop_panels_final} x {prop_panel_watt_final:g}W = {prop_pv_kwp_final:.2f} kWp (~{daily_gen_min:.0f}-{daily_gen_max:.0f} kWh/day)")
+        + (
+            "None (UPS)"
+            if prop_panels_final <= 0
+            else (
+                f"{prop_panels_final} x {prop_panel_watt_final:g}W = {prop_pv_kwp_final:.2f} kWp "
+                f"({prop_pkg['total_strings']}x{prop_pkg['panels_per_string']} str, DC/AC: {prop_pkg['dc_ac_ratio']:.2f}, "
+                f"Gen: ~{daily_gen_min:.0f}-{daily_gen_max:.0f} kWh/d, Pergola Roof: ~{prop_pkg['pergola_roof_m2']:.0f} m2)"
+            )
+        )
     )
+
+    for _err in prop_pkg["mppt_criticals"]:
+        st.error(f"Proposal MPPT Check: {_err}")
+    for _warn in prop_pkg["mppt_warnings"]:
+        st.warning(f"Proposal MPPT Check: {_warn}")
+
+    with st.expander("Preview Recalculated Downstream Engineering (MPPT, Cables & Protection for Proposal)", expanded=False):
+        if not prop_pkg["mppt_df"].empty:
+            st.caption("Recalculated MPPT Stringing:")
+            st.dataframe(prop_pkg["mppt_df"], use_container_width=True, hide_index=True)
+        if not prop_pkg["cable_df"].empty:
+            st.caption("Recalculated Cables (DC, Battery & AC Feeder):")
+            st.dataframe(prop_pkg["cable_df"], use_container_width=True, hide_index=True)
+        if not prop_pkg["prot_df"].empty:
+            st.caption("Recalculated Protection Devices (Breakers, RCDs & SPDs):")
+            st.dataframe(prop_pkg["prot_df"], use_container_width=True, hide_index=True)
 
     include_appendix = st.checkbox("Include Engineering Appendix", key="w_include_appendix")
 
@@ -1846,6 +1921,8 @@ with tab_proposal:
         "excl": prop_excluded_fa,
         "appx": include_appendix,
         "meters": meters_clean.to_dict("records"),
+        "mppt": prop_pkg["mppt_df"].to_dict("records") if not prop_pkg["mppt_df"].empty else [],
+        "cables": prop_pkg["cable_df"].to_dict("records") if not prop_pkg["cable_df"].empty else [],
     })
 
     if st.button("Generate / Refresh Technical Proposal (.docx)", type="primary", use_container_width=True):
@@ -1878,10 +1955,10 @@ with tab_proposal:
             meters_df=meters_clean,
             font_name=FIXED_FONT_NAME,
             include_appendix=include_appendix,
-            mppt_df=mppt_df,
-            meter_summary_df=summary_df,
-            cable_df=cable_df,
-            prot_df=prot_df,
+            mppt_df=prop_pkg["mppt_df"],
+            meter_summary_df=prop_pkg["summary_df"],
+            cable_df=prop_pkg["cable_df"],
+            prot_df=prop_pkg["prot_df"],
             batt_voltage=batt_voltage,
             batt_ah=prop_batt_ah_final,
         )
@@ -1900,106 +1977,161 @@ with tab_proposal:
 
 # -------------------- TAB 8: AUDIT TRAIL & ON-DEMAND EXCEL --------------------
 with tab_report:
-    st.subheader("Engineering Audit Trail: Assumptions, Formulas & Step-by-Step Sizing")
+    st.subheader("Engineering Audit Trail: Full Formulas, Step-by-Step Sizing & Visual Charts")
     st.caption(
-        "Complete breakdown of site assumptions, Usage Window split, formulas, "
-        "and governing sizing criteria exported directly to the Excel report."
+        "Transparent step-by-step derivation of all engineering formulas (PR, Load Peaks, 6 Inverter Criteria, "
+        "String Voltages, Battery Energy/C-Rate/Autonomy, and BoS) exported with native & high-res charts to Excel."
     )
 
-    denom_batt = dod * batt_eff * inv_eff
+    sync_report_with_override = False
+    if prop_manual_override:
+        sync_report_with_override = st.checkbox(
+            "Sync Technical Report, BoS, Charts & Excel with Finalized Manual Proposal Specs "
+            f"({prop_inv_kw_final:g} kW Inv / {prop_batt_kwh_final:.1f} kWh Batt / {prop_panels_final} x {prop_panel_watt_final:g}W)",
+            value=True,
+            key="w_sync_report_override",
+        )
 
-    audit_rows = [
-        {
-            "Section": "1. Site & General Assumptions",
-            "Parameter": "Building Profile & Architecture",
-            "Formula / Basis": "Template & Mode Selection",
-            "Value": f"{tpl_labels.get(selected_tpl, selected_tpl)} | {system_mode}",
-            "Unit / Note": f"PSH = {psh:.2f} | Diversity = {diversity:.2f} | PF = {pf:.2f} | Margin = x{safety_margin:.2f}",
-        },
-        {
-            "Section": "2. Time-of-Day Energy Balance",
-            "Parameter": "Daytime (PV) vs. Evening (18-24) vs. After-Midnight (00-06)",
-            "Formula / Basis": "Per-load Usage Window + Backup Max Hours + Cloud Buffer",
-            "Value": f"{design_daily_kwh:.2f} kWh/day total",
-            "Unit / Note": (
-                f"Day={energy_split['total_day_kwh']:.2f} | Evening(18-24)={energy_split['backed_evening_kwh']:.2f} | "
-                f"LateNight(00-06)={energy_split['backed_late_night_kwh']:.2f} | CloudBuf=+{energy_split['cloud_buffer_kwh']:.2f} kWh"
-            ),
-        },
-        {
-            "Section": "3. PV Array & Recharge Balance",
-            "Parameter": "Performance Ratio, Installed PV & Recharge Surplus",
-            "Formula / Basis": (
-                "No PV (UPS / Grid Charged)"
-                if is_no_pv
-                else f"PR = {pr:.4f} | PV Gen ({pv_daily_gen_kwh:.1f}) vs Day+Recharge ({pv_day_plus_recharge_kwh:.1f} kWh/d)"
-            ),
-            "Value": "None (UPS Mode)" if is_no_pv else f"{installed_pv_kwp:.2f} kWp ({installed_panels} panels)",
-            "Unit / Note": (
-                "Expandable to solar PV in future"
-                if is_no_pv
-                else f"Req: {pv_kwp:.2f} kWp | Roof: {req_roof_m2:.1f} m2 | Balance: {pv_balance_delta_kwh:+.1f} kWh/d"
-            ),
-        },
-        {
-            "Section": "4. Inverter Sizing",
-            "Parameter": "Proposed Commercial Inverter (Strict Round-Up)",
-            "Formula / Basis": (
-                f"Cont={req_inv_cont_kva:.2f} | FullPeak={req_inv_full_peak_kva:.2f} | "
-                f"SysSurge={req_inv_sys_surge_kva:.2f} | MotorSurge={req_inv_motor_surge_kva:.2f} | "
-                f"3PUnbal/Surge={max_req_meter_inv_kva:.2f} | PV_DCAC={req_inv_pv_kva:.2f} kVA"
-            ),
-            "Value": f"{proposed_inv_kw:g} kW",
-            "Unit / Note": f"Min Calc: {rec_inv_kva:.2f} kVA | Governing: {inv_sizing_driver}",
-        },
-        {
-            "Section": "5. Battery Sizing",
-            "Parameter": "Total Battery Capacity (kWh & Ah)",
-            "Formula / Basis": (
-                "On-Grid (No Battery)"
-                if is_no_batt
-                else (
-                    f"E={batt_kwh_energy:.2f} kWh (eta_rt={denom_batt*100:.1f}%) | "
-                    f"C-Rate({max_c_rate:g}C)={batt_kwh_power:.2f} kWh | "
-                    f"InvRatio={batt_kwh_inv_ratio:.2f} kWh"
-                )
-            ),
-            "Value": "None" if is_no_batt else f"{req_batt_kwh:.2f} kWh ({req_batt_ah:.0f} Ah @ {batt_voltage:g}V)",
-            "Unit / Note": (
-                "No battery required"
-                if is_no_batt
-                else f"Method: {batt_sizing_mode} | Governing: {batt_sizing_driver} | Usable AC: {usable_batt_kwh:.2f} kWh"
-            ),
-        },
-        {
-            "Section": "6. Solar Scenario Comparison",
-            "Parameter": "Optimized (A) vs. Full DOL (B)" + (" vs. VFD (C)" if scen_include_vfd else ""),
-            "Formula / Basis": (
-                "Heavy Loads Toggled: "
-                + (", ".join(scenario_meta["heavy_loads"]) if scenario_meta["heavy_loads"] else "None")
-                + (f" | VFD Cap={scen_vfd_surge:g}x" if scen_include_vfd else " | VFD Optional (Off)")
-            ),
-            "Value": scenario_meta["summary_line"],
-            "Unit / Note": (
-                f"Grid-Only Saves: {scenario_meta['inv_saved_a_vs_b_kw']:g} kW Inv / {scenario_meta['batt_saved_a_vs_b_kwh']:.1f} kWh Batt"
-                + (f" | VFD Saves vs. DOL: {scenario_meta['inv_saved_c_vs_b_kw']:g} kW Inv" if scen_include_vfd else "")
-            ),
-        },
-    ]
+    if sync_report_with_override:
+        rep_inv_kw = prop_pkg["inv_kw"]
+        rep_batt_kwh = prop_pkg["batt_kwh"]
+        rep_batt_ah = prop_pkg["batt_ah"]
+        rep_usable_batt_kwh = prop_pkg["usable_batt_kwh"]
+        rep_max_batt_cont_kw = prop_pkg["max_batt_cont_kw"]
+        rep_panels = prop_pkg["installed_panels"]
+        rep_panel_watt = prop_pkg["panel_watt"]
+        rep_pv_kwp = prop_pkg["installed_pv_kwp"]
+        rep_pv_gen = prop_pkg["pv_daily_gen_kwh"]
+        rep_pv_need = prop_pkg["pv_day_plus_recharge_kwh"]
+        rep_pv_delta = prop_pkg["pv_balance_delta_kwh"]
+        rep_dc_ac = prop_pkg["dc_ac_ratio"]
+        rep_v_bounds = prop_pkg["v_bounds"]
+        rep_inv_vdc_max = float(prop_pkg["matched_inv"]["vdc_max"])
+        rep_mppt_vmin = float(prop_pkg["matched_inv"]["mppt_vmin"])
+        rep_mppt_vmax = float(prop_pkg["matched_inv"]["mppt_vmax"])
+        rep_total_strings = prop_pkg["total_strings"]
+        rep_pps = prop_pkg["panels_per_string"]
+        rep_net_area = prop_pkg["net_area_m2"]
+        rep_req_roof = prop_pkg["req_roof_m2"]
+        rep_mppt_df = prop_pkg["mppt_df"]
+        rep_summary_df = prop_pkg["summary_df"]
+        rep_phase_df = prop_pkg["phase_df"]
+        rep_cable_df = prop_pkg["cable_df"]
+        rep_prot_df = prop_pkg["prot_df"]
+        rep_energy_split = prop_pkg["energy_split"]
+        rep_backup_peak_kw = prop_pkg["backup_peak_kw"]
+        rep_batt_inv_ratio = (rep_inv_kw * inv_ratio_mult) if (rep_inv_kw > 0 and inv_ratio_mult > 0) else 0.0
+    else:
+        rep_inv_kw = proposed_inv_kw
+        rep_batt_kwh = req_batt_kwh
+        rep_batt_ah = req_batt_ah
+        rep_usable_batt_kwh = usable_batt_kwh
+        rep_max_batt_cont_kw = max_batt_cont_kw
+        rep_panels = installed_panels
+        rep_panel_watt = panel_watt
+        rep_pv_kwp = installed_pv_kwp
+        rep_pv_gen = pv_daily_gen_kwh
+        rep_pv_need = pv_day_plus_recharge_kwh
+        rep_pv_delta = pv_balance_delta_kwh
+        rep_dc_ac = dc_ac_ratio
+        rep_v_bounds = v_bounds
+        rep_inv_vdc_max = inv_vdc_max
+        rep_mppt_vmin = mppt_vmin
+        rep_mppt_vmax = mppt_vmax
+        rep_total_strings = total_strings
+        rep_pps = panels_per_string
+        rep_net_area = net_area_m2
+        rep_req_roof = req_roof_m2
+        rep_mppt_df = mppt_df
+        rep_summary_df = summary_df
+        rep_phase_df = phase_df
+        rep_cable_df = cable_df
+        rep_prot_df = prot_df
+        rep_energy_split = energy_split
+        rep_backup_peak_kw = backup_peak_kw
+        rep_batt_inv_ratio = batt_kwh_inv_ratio
 
-    if scen_include_ups and ups_meta:
-        audit_rows.append({
-            "Section": "7. UPS-Only Scenarios (No PV)",
-            "Parameter": f"Independent Grid-Charged Backup ({scen_ups_short_h:g}h / {scen_ups_long_h:g}h)",
-            "Formula / Basis": "No Solar PV | Economy vs. Comfort vs. Full Load",
-            "Value": ups_meta.get("summary_line", "-"),
-            "Unit / Note": (
-                f"Essential vs. Full Saves: {ups_meta.get('inv_saved_u1_vs_u3_kw', 0):g} kW Inv / "
-                f"{ups_meta.get('batt_saved_u1_vs_u3_kwh', 0):.1f} kWh Batt"
-            ),
-        })
-
-    summary_metrics_df = pd.DataFrame(audit_rows)
+    summary_metrics_df = build_detailed_audit_df(
+        tpl_label=tpl_labels.get(selected_tpl, selected_tpl),
+        system_mode=system_mode,
+        is_override=sync_report_with_override,
+        psh=psh,
+        inv_eff=inv_eff,
+        soiling=soiling,
+        temp_factor=temp_factor,
+        cloud_factor=cloud_factor,
+        wiring_factor=wiring_factor,
+        pr=pr,
+        t_amb_min=t_amb_min,
+        t_amb_max=t_amb_max,
+        cell_temp_rise=cell_temp_rise,
+        diversity=diversity,
+        pf=pf,
+        safety_margin=safety_margin,
+        running_kw=running_kw,
+        effective_kw=effective_kw,
+        max_surge_delta_kw=max_surge_delta_kw,
+        peak_surge_kw=peak_surge_kw,
+        max_motor_surge_kw=max_motor_surge_kw,
+        design_daily_kwh=design_daily_kwh,
+        energy_split=rep_energy_split,
+        storage_hours=storage_hours,
+        cloud_buffer_pct=cloud_buffer_pct,
+        pv_kwp_req=pv_kwp,
+        req_panels=req_panels,
+        installed_panels=rep_panels,
+        panel_watt=rep_panel_watt,
+        installed_pv_kwp=rep_pv_kwp,
+        pv_daily_gen_kwh=rep_pv_gen,
+        pv_day_plus_recharge_kwh=rep_pv_need,
+        pv_balance_delta_kwh=rep_pv_delta,
+        dc_ac_ratio=rep_dc_ac,
+        max_dc_ac_ratio=max_dc_ac_ratio,
+        v_bounds=rep_v_bounds,
+        inv_vdc_max=rep_inv_vdc_max,
+        mppt_vmin=rep_mppt_vmin,
+        mppt_vmax=rep_mppt_vmax,
+        total_strings=rep_total_strings,
+        panels_per_string=rep_pps,
+        net_area_m2=rep_net_area,
+        req_roof_m2=rep_req_roof,
+        area_factor=area_factor,
+        req_inv_cont_kva=req_inv_cont_kva,
+        req_inv_full_peak_kva=req_inv_full_peak_kva,
+        req_inv_sys_surge_kva=req_inv_sys_surge_kva,
+        req_inv_motor_surge_kva=req_inv_motor_surge_kva,
+        max_req_meter_inv_kva=max_req_meter_inv_kva,
+        req_inv_pv_kva=req_inv_pv_kva,
+        rec_inv_kva=rec_inv_kva,
+        inv_sizing_driver=inv_sizing_driver,
+        final_inv_kw=rep_inv_kw,
+        inv_surge_factor=inv_surge_factor,
+        phase_share_ratio=phase_share_ratio,
+        check_all_active_peak=check_all_active_peak,
+        ac_is_3p=ac_is_3p,
+        dod=dod,
+        batt_eff=batt_eff,
+        max_c_rate=max_c_rate,
+        batt_voltage=batt_voltage,
+        backup_peak_kw=rep_backup_peak_kw,
+        batt_kwh_energy=batt_kwh_energy,
+        batt_kwh_power=batt_kwh_power,
+        batt_kwh_inv_ratio=rep_batt_inv_ratio,
+        inv_ratio_mult=inv_ratio_mult,
+        batt_sizing_mode=batt_sizing_mode,
+        batt_sizing_driver=batt_sizing_driver,
+        final_batt_kwh=rep_batt_kwh,
+        final_batt_ah=rep_batt_ah,
+        usable_batt_kwh=rep_usable_batt_kwh,
+        max_batt_cont_kw=rep_max_batt_cont_kw,
+        dc_len_m=dc_len_m,
+        batt_len_m=batt_len_m,
+        ac_len_m=ac_len_m,
+        scenario_meta=scenario_meta,
+        scen_include_vfd=scen_include_vfd,
+        scen_vfd_surge=scen_vfd_surge,
+        ups_meta=ups_meta if (scen_include_ups and ups_meta) else None,
+    )
     st.dataframe(summary_metrics_df, use_container_width=True, hide_index=True)
 
     st.divider()
@@ -2014,11 +2146,12 @@ with tab_report:
         st.dataframe(ups_matrix_df, use_container_width=True, hide_index=True)
 
     excel_fp = _fingerprint({
-        "summary": audit_rows,
+        "summary": summary_metrics_df.to_dict("records"),
         "scenarios": scenario_matrix_df.to_dict("records"),
         "ups_scenarios": ups_matrix_df.to_dict("records") if not ups_matrix_df.empty else [],
         "loads": loads_clean.to_dict("records"),
         "meters": meters_clean.to_dict("records"),
+        "sync_override": sync_report_with_override,
     })
 
     def _build_all_report_charts() -> dict:
@@ -2027,17 +2160,17 @@ with tab_report:
         out_charts = {
             "1. 24-Hour Modeled PV, Load & Battery Flow": build_24h_energy_flow_chart(
                 active_df=active,
-                pv_daily_gen_kwh=pv_daily_gen_kwh,
-                req_batt_kwh=req_batt_kwh,
+                pv_daily_gen_kwh=rep_pv_gen,
+                req_batt_kwh=rep_batt_kwh,
                 dod=dod,
                 batt_eff=batt_eff,
                 inv_eff=inv_eff,
                 system_mode=system_mode,
             ),
             "2. Meter & 3-Phase Load Allocation": build_phase_balance_chart(
-                phase_df=phase_df,
+                phase_df=rep_phase_df,
                 pf=pf,
-                proposed_inv_kw=proposed_inv_kw,
+                proposed_inv_kw=rep_inv_kw,
                 phase_share_ratio=phase_share_ratio,
             ),
             "3. Solar + Battery Scenario Comparison": build_scenario_comparison_chart(
@@ -2045,7 +2178,7 @@ with tab_report:
             ),
             "4. Daily Energy Share Breakdown": build_energy_share_donut_chart(
                 active_df=active,
-                energy_split=energy_split,
+                energy_split=rep_energy_split,
             ),
         }
         if scen_include_ups and ups_results:
@@ -2055,14 +2188,14 @@ with tab_report:
         return out_charts
 
     st.divider()
-    st.subheader("Visual Engineering Charts (Technical Report)")
+    st.subheader("Visual Engineering Charts (Technical Report & Excel Export)")
     st.caption(
-        "Generated on demand to keep load-table editing instant, and automatically embedded into the "
-        "'Visual Charts' worksheet when exporting the Excel report."
+        "Generated on demand to keep load-table editing instant, and embedded into the 'Visual Charts' worksheet "
+        "(alongside native editable Excel charts) whenever you export the Excel report."
     )
 
     if not MATPLOTLIB_AVAILABLE:
-        st.warning("Chart rendering requires 'matplotlib'. Add 'matplotlib' to requirements.txt and reboot the app.")
+        st.warning("PNG chart rendering requires 'matplotlib' and 'pillow' in requirements.txt. Native Excel charts will still be exported.")
     else:
         if st.button("Generate / Refresh Visual Engineering Charts", use_container_width=True):
             st.session_state["report_charts"] = _build_all_report_charts()
@@ -2092,14 +2225,16 @@ with tab_report:
         st.session_state["excel_bytes"] = build_excel_report(
             summary_metrics_df=summary_metrics_df,
             loads_df=loads_clean,
-            mppt_df=mppt_df,
-            meter_summary_df=summary_df,
-            phase_df=phase_df,
-            cable_df=cable_df,
-            prot_df=prot_df,
+            mppt_df=rep_mppt_df,
+            meter_summary_df=rep_summary_df,
+            phase_df=rep_phase_df,
+            cable_df=rep_cable_df,
+            prot_df=rep_prot_df,
             scenario_df=scenario_matrix_df,
             chart_images=export_charts,
             ups_scenario_df=ups_matrix_df if (scen_include_ups and not ups_matrix_df.empty) else None,
+            scenario_results=scenario_results,
+            ups_results=ups_results if (scen_include_ups and ups_results) else None,
         )
         st.session_state["excel_fp"] = excel_fp
 
