@@ -314,6 +314,11 @@ _DEFAULT_WIDGET_STATE = {
     "w_gen_range_pct": 6,
     "w_prepared_by": "",
     "w_include_appendix": False,
+    "w_prop_manual_override": False,
+    "w_prop_manual_inv_kw": 0.0,
+    "w_prop_manual_batt_kwh": 0.0,
+    "w_prop_manual_panels": 0,
+    "w_prop_manual_panel_watt": 700.0,
 }
 
 
@@ -492,6 +497,16 @@ def _apply_project_payload(payload: dict, project_name: str = "", source: str = 
         st.session_state["w_gen_range_pct"] = _clamp_int(pr_meta["gen_range_pct"], 0, 25, 6)
     if "include_appendix" in pr_meta:
         st.session_state["w_include_appendix"] = bool(pr_meta["include_appendix"])
+    if "override_specs" in pr_meta:
+        st.session_state["w_prop_manual_override"] = bool(pr_meta["override_specs"])
+    if "manual_inv_kw" in pr_meta:
+        st.session_state["w_prop_manual_inv_kw"] = _clamp_float(pr_meta["manual_inv_kw"], 0.0, 500.0, 0.0)
+    if "manual_batt_kwh" in pr_meta:
+        st.session_state["w_prop_manual_batt_kwh"] = _clamp_float(pr_meta["manual_batt_kwh"], 0.0, 2000.0, 0.0)
+    if "manual_panels" in pr_meta:
+        st.session_state["w_prop_manual_panels"] = _clamp_int(pr_meta["manual_panels"], 0, 500, 0)
+    if "manual_panel_watt" in pr_meta:
+        st.session_state["w_prop_manual_panel_watt"] = _clamp_float(pr_meta["manual_panel_watt"], 100.0, 2000.0, 700.0)
 
     clean_proj_name = str(project_name or "").strip()
     if source == "cloud":
@@ -1642,9 +1657,35 @@ with tab_scenarios:
         st.dataframe(ups_matrix_df, use_container_width=True, hide_index=True)
 
 # -------------------- TAB 7: ON-DEMAND PROPOSAL (DOCX) --------------------
+# Fix proposal default baseline to Scenario A (Optimized / Scenario 1), NOT full-load Tab 1 active table
+scen_a_base = scenario_results[0] if scenario_results else None
+if scen_a_base is not None and not is_no_pv:
+    base_prop_inv_kw = float(scen_a_base["proposed_inv_kw"])
+    base_prop_batt_kwh = 0.0 if is_no_batt else float(scen_a_base["req_batt_kwh"])
+    base_prop_panels = int(scen_a_base["installed_panels"])
+    base_prop_panel_watt = float(scen_a_base["panel_watt"])
+    base_prop_source_label = "Scenario A: Optimized (Scenario 1)"
+elif is_no_pv and ups_results:
+    ups_base = ups_results[0]
+    base_prop_inv_kw = float(ups_base["proposed_inv_kw"])
+    base_prop_batt_kwh = 0.0 if is_no_batt else float(ups_base["req_batt_kwh"])
+    base_prop_panels = 0
+    base_prop_panel_watt = float(panel_watt)
+    base_prop_source_label = "UPS-1: Economy Essential (No PV)"
+else:
+    base_prop_inv_kw = float(proposed_inv_kw)
+    base_prop_batt_kwh = 0.0 if is_no_batt else float(req_batt_kwh)
+    base_prop_panels = 0 if is_no_pv else int(installed_panels)
+    base_prop_panel_watt = float(panel_watt)
+    base_prop_source_label = "Active Sizing Fallback"
+
 with tab_proposal:
     st.subheader("Technical Proposal Generator (DOCX)")
-    st.caption("Leave Client/Title/Location empty or 'auto' to use standard Persian defaults in the Word document.")
+    st.caption(
+        "By default, proposal equipment specs are locked to **Scenario A (Optimized — Scenario 1)** "
+        "rather than the full-load scenario. Enable Manual Override below to customize Inverter, Battery, "
+        "Panel Count, or Panel Wattage directly for the final Word proposal."
+    )
 
     p_col1, p_col2 = st.columns(2)
     with p_col1:
@@ -1682,9 +1723,106 @@ with tab_proposal:
     with o_col4:
         prepared_by = st.text_input("Prepared By", key="w_prepared_by")
 
+    st.divider()
+    st.markdown("### Proposal Equipment Sizing (Default: Scenario A — Manual Override Optional)")
+
+    ov_head1, ov_head2 = st.columns([2.2, 1.0])
+    with ov_head1:
+        prop_manual_override = st.checkbox(
+            "Override Proposal Specs Manually (Inverter, Battery, Panel Count & Wattage)",
+            key="w_prop_manual_override",
+        )
+    with ov_head2:
+        if st.button("Sync Inputs from Scenario A", use_container_width=True):
+            st.session_state["w_prop_manual_inv_kw"] = round(base_prop_inv_kw, 1)
+            st.session_state["w_prop_manual_batt_kwh"] = round(base_prop_batt_kwh, 1)
+            st.session_state["w_prop_manual_panels"] = int(base_prop_panels)
+            st.session_state["w_prop_manual_panel_watt"] = float(base_prop_panel_watt)
+            st.rerun()
+
+    # Seed manual override values cleanly from Scenario A when currently zero
+    if float(st.session_state.get("w_prop_manual_inv_kw", 0.0)) <= 0.0 and base_prop_inv_kw > 0:
+        st.session_state["w_prop_manual_inv_kw"] = round(base_prop_inv_kw, 1)
+    if float(st.session_state.get("w_prop_manual_batt_kwh", 0.0)) <= 0.0 and base_prop_batt_kwh > 0:
+        st.session_state["w_prop_manual_batt_kwh"] = round(base_prop_batt_kwh, 1)
+    if int(st.session_state.get("w_prop_manual_panels", 0)) <= 0 and base_prop_panels > 0:
+        st.session_state["w_prop_manual_panels"] = int(base_prop_panels)
+    if float(st.session_state.get("w_prop_manual_panel_watt", 0.0)) < 100.0:
+        st.session_state["w_prop_manual_panel_watt"] = float(base_prop_panel_watt)
+
+    if prop_manual_override:
+        mc1, mc2, mc3, mc4 = st.columns(4)
+        with mc1:
+            prop_inv_kw_final = float(
+                st.number_input(
+                    "Proposal Inverter (kW)",
+                    min_value=1.0,
+                    max_value=500.0,
+                    step=1.0,
+                    key="w_prop_manual_inv_kw",
+                )
+            )
+        with mc2:
+            prop_batt_kwh_final = float(
+                st.number_input(
+                    "Proposal Battery (kWh)",
+                    min_value=0.0,
+                    max_value=2000.0,
+                    step=5.0,
+                    disabled=is_no_batt,
+                    key="w_prop_manual_batt_kwh",
+                )
+            )
+        with mc3:
+            prop_panels_final = int(
+                st.number_input(
+                    "Proposal Panel Count (pcs)",
+                    min_value=0,
+                    max_value=500,
+                    step=1,
+                    disabled=is_no_pv,
+                    key="w_prop_manual_panels",
+                )
+            )
+        with mc4:
+            prop_panel_watt_final = float(
+                st.number_input(
+                    "Proposal Panel Wattage (Wp)",
+                    min_value=100.0,
+                    max_value=2000.0,
+                    step=5.0,
+                    disabled=is_no_pv,
+                    key="w_prop_manual_panel_watt",
+                )
+            )
+        if is_no_pv:
+            prop_panels_final = 0
+        if is_no_batt:
+            prop_batt_kwh_final = 0.0
+        prop_source_caption = "Manual Override Active (Custom Commercial Specs)"
+    else:
+        prop_inv_kw_final = base_prop_inv_kw
+        prop_batt_kwh_final = base_prop_batt_kwh
+        prop_panels_final = base_prop_panels
+        prop_panel_watt_final = base_prop_panel_watt
+        prop_source_caption = f"Auto-Locked to {base_prop_source_label}"
+
+    prop_pv_kwp_final = 0.0 if (is_no_pv or prop_panels_final <= 0) else (prop_panels_final * prop_panel_watt_final) / 1000.0
+    prop_batt_ah_final = (prop_batt_kwh_final * 1000.0) / batt_voltage if (not is_no_batt and batt_voltage > 0) else 0.0
+    prop_pv_daily_gen_kwh = 0.0 if (is_no_pv or prop_pv_kwp_final <= 0) else (prop_pv_kwp_final * psh * pr)
+
+    daily_gen_min = 0.0 if (is_no_pv or prop_pv_daily_gen_kwh <= 0) else max(0.0, round(prop_pv_daily_gen_kwh * (1.0 - gen_range_pct / 100.0)))
+    daily_gen_max = 0.0 if (is_no_pv or prop_pv_daily_gen_kwh <= 0) else max(daily_gen_min, round(prop_pv_daily_gen_kwh * (1.0 + gen_range_pct / 100.0)))
+
+    st.info(
+        f"**Proposal Source:** {prop_source_caption}  |  "
+        f"**Inverter:** {prop_inv_kw_final:g} kW ({'3P' if ac_is_3p else '1P'})  |  "
+        f"**Battery:** {prop_batt_kwh_final:.1f} kWh ({prop_batt_ah_final:.0f} Ah @ {batt_voltage:g}V)  |  "
+        f"**PV Array:** "
+        + ("None (UPS)" if prop_panels_final <= 0 else f"{prop_panels_final} x {prop_panel_watt_final:g}W = {prop_pv_kwp_final:.2f} kWp (~{daily_gen_min:.0f}-{daily_gen_max:.0f} kWh/day)")
+    )
+
     include_appendix = st.checkbox("Include Engineering Appendix", key="w_include_appendix")
-    daily_gen_min = 0.0 if is_no_pv else max(0.0, round(pv_daily_gen_kwh * (1.0 - gen_range_pct / 100.0)))
-    daily_gen_max = 0.0 if is_no_pv else max(daily_gen_min, round(pv_daily_gen_kwh * (1.0 + gen_range_pct / 100.0)))
 
     prop_fp = _fingerprint({
         "client": prop_client_name,
@@ -1695,11 +1833,12 @@ with tab_proposal:
         "date": prop_date,
         "prep": prepared_by,
         "mode": system_mode,
-        "panels": installed_panels,
-        "pw": panel_watt,
-        "inv": proposed_inv_kw,
+        "override": prop_manual_override,
+        "panels": prop_panels_final,
+        "pw": prop_panel_watt_final,
+        "inv": prop_inv_kw_final,
         "ac3p": ac_is_3p,
-        "batt": round(req_batt_kwh, 3),
+        "batt": round(prop_batt_kwh_final, 3),
         "bv": batt_voltage,
         "gmin": daily_gen_min,
         "gmax": daily_gen_max,
@@ -1726,15 +1865,15 @@ with tab_proposal:
             provider_phone=FIXED_PROVIDER_PHONE,
             prepared_by=prepared_by,
             system_mode=system_mode,
-            installed_panels=installed_panels,
-            panel_watt=panel_watt,
-            installed_pv_kwp=installed_pv_kwp,
-            proposed_inv_kw=proposed_inv_kw,
+            installed_panels=prop_panels_final,
+            panel_watt=prop_panel_watt_final,
+            installed_pv_kwp=prop_pv_kwp_final,
+            proposed_inv_kw=prop_inv_kw_final,
             ac_is_3p=ac_is_3p,
-            installed_kwh=req_batt_kwh,
+            installed_kwh=prop_batt_kwh_final,
             daily_gen_min_kwh=daily_gen_min,
             daily_gen_max_kwh=daily_gen_max,
-            included_solar_cable_m=0 if is_no_pv else included_solar_cable_m,
+            included_solar_cable_m=0 if (is_no_pv or prop_panels_final <= 0) else included_solar_cable_m,
             excluded_loads_fa=prop_excluded_fa,
             meters_df=meters_clean,
             font_name=FIXED_FONT_NAME,
@@ -1744,7 +1883,7 @@ with tab_proposal:
             cable_df=cable_df,
             prot_df=prot_df,
             batt_voltage=batt_voltage,
-            batt_ah=req_batt_ah,
+            batt_ah=prop_batt_ah_final,
         )
         st.session_state["docx_fp"] = prop_fp
 
@@ -2030,6 +2169,11 @@ current_project_payload = {
         "gen_range_pct": int(gen_range_pct),
         "prepared_by": prepared_by,
         "include_appendix": bool(include_appendix),
+        "override_specs": bool(prop_manual_override),
+        "manual_inv_kw": float(prop_inv_kw_final),
+        "manual_batt_kwh": float(prop_batt_kwh_final),
+        "manual_panels": int(prop_panels_final),
+        "manual_panel_watt": float(prop_panel_watt_final),
     },
 }
 
