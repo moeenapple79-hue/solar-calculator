@@ -1138,6 +1138,8 @@ def _evaluate_single_scenario(
     cell_temp_rise: float,
     area_factor: float,
     ac_phase_override: str = "Auto (from Meters)",
+    fixed_total_strings: int = 0,
+    fixed_panels_per_string: int = 0,
 ) -> dict:
     is_no_pv = system_mode == "Backup Only / UPS (No PV)"
     is_no_batt = system_mode == "On-Grid (No Battery)"
@@ -1164,12 +1166,17 @@ def _evaluate_single_scenario(
     panel_len = float(panel_spec.get("length_m", 2.278))
     panel_wid = float(panel_spec.get("width_m", 1.134))
 
+    is_fixed_pv = (not is_no_pv) and (int(fixed_total_strings) > 0) and (int(fixed_panels_per_string) > 0)
     if is_no_pv:
         pv_kwp = 0.0
         req_panels = 0
     else:
         pv_kwp = (daily_kwh / (psh * pr)) * safety_margin if (psh * pr) > 0 else 0.0
         req_panels = math.ceil((pv_kwp * 1000.0) / panel_watt) if (pv_kwp > 0 and panel_watt > 0) else 0
+
+    fixed_pv_panels = (int(fixed_total_strings) * int(fixed_panels_per_string)) if is_fixed_pv else 0
+    fixed_pv_kwp = (fixed_pv_panels * panel_watt) / 1000.0 if is_fixed_pv else 0.0
+    pv_kwp_for_inv = fixed_pv_kwp if is_fixed_pv else pv_kwp
 
     if ac_phase_override == "3P (400V)":
         ac_is_3p = True
@@ -1209,8 +1216,8 @@ def _evaluate_single_scenario(
         else 0.0
     )
     req_inv_pv_kva = (
-        (pv_kwp / max_dc_ac_ratio)
-        if (not is_no_pv and pv_kwp > 0 and max_dc_ac_ratio > 0)
+        (pv_kwp_for_inv / max_dc_ac_ratio)
+        if (not is_no_pv and pv_kwp_for_inv > 0 and max_dc_ac_ratio > 0)
         else 0.0
     )
 
@@ -1241,6 +1248,16 @@ def _evaluate_single_scenario(
 
     if is_no_pv:
         total_strings, panels_per_string, feasible = 0, 0, True
+    elif is_fixed_pv:
+        total_strings = int(fixed_total_strings)
+        panels_per_string = int(fixed_panels_per_string)
+        max_str_cap = int(matched_inv["num_mppts"]) * int(matched_inv["max_str_per_mppt"])
+        busiest_mppt = math.ceil(total_strings / max(1, int(matched_inv["num_mppts"])))
+        feasible = (
+            (total_strings <= max_str_cap)
+            and (v_bounds["n_min_vmp"] <= panels_per_string <= v_bounds["n_max_voc"])
+            and ((busiest_mppt * panel_isc) <= float(matched_inv["isc_max"]))
+        )
     else:
         total_strings, panels_per_string, feasible = suggest_stringing(
             req_panels,
@@ -1285,7 +1302,11 @@ def _evaluate_single_scenario(
                     float(matched_inv["isc_max"]),
                 )
 
-    installed_panels = total_strings * panels_per_string if (not is_no_pv and req_panels > 0) else 0
+    installed_panels = (
+        total_strings * panels_per_string
+        if (not is_no_pv and (is_fixed_pv or req_panels > 0))
+        else 0
+    )
     installed_pv_kwp = (installed_panels * panel_watt) / 1000.0
     req_roof_m2 = installed_panels * panel_len * panel_wid * area_factor
     pv_daily_gen_kwh = 0.0 if is_no_pv else (installed_pv_kwp * psh * pr)
@@ -1348,6 +1369,8 @@ def _evaluate_single_scenario(
         "proposed_inv_kw": proposed_inv_kw,
         "inv_driver": inv_driver,
         "installed_panels": installed_panels,
+        "req_panels": req_panels,
+        "is_fixed_pv": is_fixed_pv,
         "panel_watt": panel_watt,
         "installed_pv_kwp": installed_pv_kwp,
         "dc_ac_ratio": dc_ac_ratio,
@@ -1649,6 +1672,8 @@ def build_scenario_comparison(
     ac_phase_override: str = "Auto (from Meters)",
     include_vfd_scenario: bool = False,
     manual_proposal: dict | None = None,
+    fixed_total_strings: int = 0,
+    fixed_panels_per_string: int = 0,
 ) -> tuple[pd.DataFrame, list[dict], dict]:
     heavy_set = {str(x).strip() for x in (heavy_load_names or [])}
     pv_mode = "Off-Grid (All Loads)" if base_system_mode == "Off-Grid (All Loads)" else "Hybrid (Backup Critical Loads)"
@@ -1694,6 +1719,8 @@ def build_scenario_comparison(
         cell_temp_rise=cell_temp_rise,
         area_factor=area_factor,
         ac_phase_override=ac_phase_override,
+        fixed_total_strings=int(fixed_total_strings),
+        fixed_panels_per_string=int(fixed_panels_per_string),
     )
 
     res_a = _evaluate_single_scenario(
@@ -1785,7 +1812,12 @@ def build_scenario_comparison(
             lambda r: (
                 "None (UPS / Grid Charged)"
                 if r["is_no_pv"]
-                else f"{r['installed_panels']} x {r['panel_watt']:g}W = {r['installed_pv_kwp']:.2f} kWp"
+                else (
+                    f"{r['installed_panels']} x {r['panel_watt']:g}W = {r['installed_pv_kwp']:.2f} kWp "
+                    f"(Fixed Roof Cap; Req: {r.get('req_panels', r['installed_panels'])})"
+                    if r.get("is_fixed_pv")
+                    else f"{r['installed_panels']} x {r['panel_watt']:g}W = {r['installed_pv_kwp']:.2f} kWp"
+                )
             ),
         ),
         (

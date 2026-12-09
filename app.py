@@ -46,44 +46,56 @@ from proposal_docx import build_persian_proposal_docx
 
 st.set_page_config(page_title="Solar PV, Battery & Proposal Generator", layout="wide")
 
-# Sleek stateful pill-tab styling for the single horizontal navigation radio (immune to st.tabs reset bug)
+# Theme-aware (Dark & Light Mode) high-contrast stateful pill-tab bar (immune to st.tabs reset bug)
 st.markdown(
     """
     <style>
-    div[data-testid="stRadio"] > div[role="radiogroup"] {
-        gap: 0.35rem;
-        flex-wrap: wrap;
-        background: #F1F5F9;
-        padding: 0.35rem;
-        border-radius: 0.65rem;
-        border: 1px solid #E2E8F0;
+    div[data-testid="stRadio"] div[role="radiogroup"] {
+        display: flex !important;
+        flex-wrap: wrap !important;
+        gap: 0.4rem !important;
+        background: var(--secondary-background-color, #1E293B) !important;
+        padding: 0.45rem !important;
+        border-radius: 0.65rem !important;
+        border: 1px solid rgba(148, 163, 184, 0.35) !important;
     }
-    div[data-testid="stRadio"] > div[role="radiogroup"] > label {
-        background: #FFFFFF;
-        border: 1px solid #CBD5E1;
-        border-radius: 0.45rem;
-        padding: 0.32rem 0.72rem;
+    div[data-testid="stRadio"] div[role="radiogroup"] label {
+        background: var(--background-color, #0E1117) !important;
+        border: 1px solid rgba(148, 163, 184, 0.38) !important;
+        border-radius: 0.45rem !important;
+        padding: 0.36rem 0.78rem !important;
         margin: 0 !important;
-        transition: all 0.12s ease-in-out;
-        cursor: pointer;
+        transition: all 0.12s ease-in-out !important;
+        cursor: pointer !important;
     }
-    div[data-testid="stRadio"] > div[role="radiogroup"] > label:hover {
-        border-color: #1B365D;
-        background: #F8FAFC;
+    div[data-testid="stRadio"] div[role="radiogroup"] label:hover {
+        border-color: #3B82F6 !important;
+        filter: brightness(1.08);
     }
-    div[data-testid="stRadio"] > div[role="radiogroup"] > label[data-checked="true"],
-    div[data-testid="stRadio"] > div[role="radiogroup"] > label:has(input:checked) {
-        background: #1B365D !important;
-        border-color: #1B365D !important;
+    div[data-testid="stRadio"] div[role="radiogroup"] label p,
+    div[data-testid="stRadio"] div[role="radiogroup"] label span,
+    div[data-testid="stRadio"] div[role="radiogroup"] label div[data-testid="stMarkdownContainer"] {
+        color: var(--text-color, #FAFAFA) !important;
+        font-weight: 500 !important;
+        opacity: 1 !important;
+    }
+    div[data-testid="stRadio"] div[role="radiogroup"] label[data-checked="true"],
+    div[data-testid="stRadio"] div[role="radiogroup"] label:has(input:checked) {
+        background: #2563EB !important;
+        border-color: #60A5FA !important;
+    }
+    div[data-testid="stRadio"] div[role="radiogroup"] label[data-checked="true"] p,
+    div[data-testid="stRadio"] div[role="radiogroup"] label[data-checked="true"] span,
+    div[data-testid="stRadio"] div[role="radiogroup"] label:has(input:checked) p,
+    div[data-testid="stRadio"] div[role="radiogroup"] label:has(input:checked) span,
+    div[data-testid="stRadio"] div[role="radiogroup"] label:has(input:checked) div {
         color: #FFFFFF !important;
-        font-weight: 600;
+        font-weight: 700 !important;
     }
-    div[data-testid="stRadio"] > div[role="radiogroup"] > label:has(input:checked) p {
-        color: #FFFFFF !important;
-        font-weight: 600 !important;
-    }
-    div[data-testid="stRadio"] > div[role="radiogroup"] > label > div:first-child {
-        display: none;
+    @supports selector(:has(*)) {
+        div[data-testid="stRadio"] div[role="radiogroup"] label > div:first-child {
+            display: none !important;
+        }
     }
     </style>
     """,
@@ -289,6 +301,8 @@ def _cached_scenario_comparison(
     ac_phase_override: str,
     include_vfd_scenario: bool,
     manual_proposal: dict | None,
+    fixed_total_strings: int = 0,
+    fixed_panels_per_string: int = 0,
 ):
     return build_scenario_comparison(
         loads_df=loads_df,
@@ -326,6 +340,8 @@ def _cached_scenario_comparison(
         ac_phase_override=ac_phase_override,
         include_vfd_scenario=include_vfd_scenario,
         manual_proposal=manual_proposal,
+        fixed_total_strings=int(fixed_total_strings),
+        fixed_panels_per_string=int(fixed_panels_per_string),
     )
 
 
@@ -1183,6 +1199,12 @@ def _apply_project_payload(payload: dict, project_name: str = "", source: str = 
         st.session_state["w_inv_eff"] = _clamp_float(sb["inv_eff"], 0.80, 0.99, 0.94)
     if "safety_margin" in sb:
         st.session_state["w_safety_margin"] = _clamp_float(sb["safety_margin"], 1.00, 1.50, 1.15)
+    if "pv_auto_mode" in sb:
+        st.session_state["s_pv_auto_mode"] = bool(sb["pv_auto_mode"])
+    if "pv_manual_strings" in sb:
+        st.session_state["s_pv_manual_strings"] = _clamp_int(sb["pv_manual_strings"], 1, 48, 1)
+    if "pv_manual_pps" in sb:
+        st.session_state["s_pv_manual_pps"] = _clamp_int(sb["pv_manual_pps"], 1, 40, 1)
 
     sc = payload.get("scenario", {}) if isinstance(payload.get("scenario"), dict) else {}
     if "include_vfd" in sc:
@@ -1836,9 +1858,15 @@ req_inv_motor_surge_kva = (
     if max_motor_surge_kw > 0
     else 0.0
 )
+pv_auto_mode = bool(st.session_state.get("s_pv_auto_mode", True))
+manual_pv_strings_cur = max(1, int(st.session_state.get("s_pv_manual_strings", 1)))
+manual_pv_pps_cur = max(1, int(st.session_state.get("s_pv_manual_pps", 1)))
+manual_pv_kwp_cur = (manual_pv_strings_cur * manual_pv_pps_cur * panel_watt) / 1000.0 if not is_no_pv else 0.0
+pv_kwp_for_inv = pv_kwp if pv_auto_mode else manual_pv_kwp_cur
+
 req_inv_pv_kva = (
-    (pv_kwp / max_dc_ac_ratio)
-    if (not is_no_pv and pv_kwp > 0 and max_dc_ac_ratio > 0)
+    (pv_kwp_for_inv / max_dc_ac_ratio)
+    if (not is_no_pv and pv_kwp_for_inv > 0 and max_dc_ac_ratio > 0)
     else 0.0
 )
 
@@ -1908,7 +1936,7 @@ else:
     )
 
     auto_installed_pv_kwp = (auto_strings * auto_p_per_s * panel_watt / 1000.0) if req_panels > 0 else 0.0
-    if selected_3p_inv_kw == 0 and auto_installed_pv_kwp > 0 and max_dc_ac_ratio > 0:
+    if pv_auto_mode and selected_3p_inv_kw == 0 and auto_installed_pv_kwp > 0 and max_dc_ac_ratio > 0:
         post_pv_req_kva = auto_installed_pv_kwp / max_dc_ac_ratio
         if post_pv_req_kva > proposed_inv_kw + 1e-9:
             inv_criteria[f"Installed PV DC/AC Headroom (<= {max_dc_ac_ratio:.2f})"] = post_pv_req_kva
@@ -1953,19 +1981,22 @@ inv_sizing_driver = (
     else best_criterion_label
 )
 
-# Resolve PV string layout (auto vs persisted manual Tab 2 override)
-pv_auto_mode = bool(st.session_state.get("s_pv_auto_mode", True))
-if is_no_pv or req_panels <= 0:
+# Resolve PV string layout (auto vs persisted manual Tab 2 roof cap override)
+if is_no_pv:
     total_strings = 0
     panels_per_string = 0
     installed_panels = 0
-elif pv_auto_mode:
-    total_strings = auto_strings
-    panels_per_string = auto_p_per_s
-    installed_panels = total_strings * panels_per_string
-else:
+elif not pv_auto_mode:
     total_strings = max(1, int(st.session_state.get("s_pv_manual_strings", max(1, auto_strings))))
     panels_per_string = max(1, int(st.session_state.get("s_pv_manual_pps", max(1, auto_p_per_s))))
+    installed_panels = total_strings * panels_per_string
+elif req_panels <= 0:
+    total_strings = 0
+    panels_per_string = 0
+    installed_panels = 0
+else:
+    total_strings = auto_strings
+    panels_per_string = auto_p_per_s
     installed_panels = total_strings * panels_per_string
 
 installed_pv_kwp = 0.0 if is_no_pv else (installed_panels * panel_watt) / 1000.0
@@ -2204,6 +2235,8 @@ def _compute_scenarios_once():
         ac_phase_override=ac_phase_override,
         include_vfd_scenario=bool(st.session_state["s_scen_include_vfd"]),
         manual_proposal=man_arg,
+        fixed_total_strings=0 if (pv_auto_mode or is_no_pv) else int(total_strings),
+        fixed_panels_per_string=0 if (pv_auto_mode or is_no_pv) else int(panels_per_string),
     )
 
     u_mat, u_res, u_meta = pd.DataFrame(), [], {}
@@ -2367,6 +2400,13 @@ if active_tab == TAB_PV:
         st.divider()
         st.subheader("Panel Count, Roof Area & MPPT Stringing")
         _seed_ui_from_canon("ui_pv_auto_mode", "s_pv_auto_mode", True)
+        if pv_auto_mode and auto_strings > 0 and auto_p_per_s > 0:
+            # Keep manual defaults synced with latest auto layout until user turns Auto OFF
+            if st.session_state.get("s_pv_manual_strings", 1) == 1 and st.session_state.get("s_pv_manual_pps", 1) == 1:
+                st.session_state["s_pv_manual_strings"] = int(auto_strings)
+                st.session_state["s_pv_manual_pps"] = int(auto_p_per_s)
+                st.session_state.pop("ui_pv_manual_strings", None)
+                st.session_state.pop("ui_pv_manual_pps", None)
         if st.session_state.get("s_pv_manual_strings", 0) <= 0:
             st.session_state["s_pv_manual_strings"] = max(1, auto_strings)
         if st.session_state.get("s_pv_manual_pps", 0) <= 0:
@@ -2705,6 +2745,12 @@ elif active_tab == TAB_SCENARIOS:
             st.session_state.pop(_uk, None)
         st.rerun()
 
+    if (not pv_auto_mode) and (not is_no_pv) and installed_panels > 0:
+        st.info(
+            f"**Manual PV Roof Limit Active (from Tab 2):** Scenarios A & B are locked to "
+            f"**{total_strings} strings x {panels_per_string} panels = {installed_panels} panels ({installed_pv_kwp:.2f} kWp)** "
+            f"instead of auto-sizing panels. Re-enable *'Auto-optimize string layout'* in Tab 2 to unlock automatic PV panel counts."
+        )
     st.markdown("### 1. Solar + Battery Scenarios (Auto A & B + Optional Company Proposal)")
     if scenario_results:
         sc_cols = st.columns(len(scenario_results))
@@ -3391,6 +3437,9 @@ current_project_payload = {
         "pf": float(pf),
         "inv_eff": float(inv_eff),
         "safety_margin": float(safety_margin),
+        "pv_auto_mode": bool(st.session_state.get("s_pv_auto_mode", True)),
+        "pv_manual_strings": int(st.session_state.get("s_pv_manual_strings", max(1, total_strings))),
+        "pv_manual_pps": int(st.session_state.get("s_pv_manual_pps", max(1, panels_per_string))),
     },
     "scenario": {
         "heavy_loads": list(st.session_state["s_scen_heavy_loads"]),
