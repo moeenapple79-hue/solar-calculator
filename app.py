@@ -55,7 +55,7 @@ from proposal_docx import build_persian_proposal_docx
 st.set_page_config(page_title="Solar PV, Battery & Proposal Generator", layout="wide")
 
 # Language state & theme-aware RTL/LTR CSS (Dark & Light Mode safe)
-if "ui_lang" not in st.session_state:
+if "ui_lang" not in st.session_state or st.session_state["ui_lang"] not in ("fa", "en"):
     st.session_state["ui_lang"] = "fa"
 
 with st.sidebar:
@@ -66,7 +66,12 @@ with st.sidebar:
         horizontal=True,
         key="ui_lang",
     )
-lang = st.session_state["ui_lang"]
+lang = _lang_choice if _lang_choice in ("fa", "en") else "fa"
+if st.session_state.get("_prev_ui_lang") != lang:
+    for _wk_old in list(st.session_state.keys()):
+        if _wk_old.startswith("__w_"):
+            st.session_state.pop(_wk_old, None)
+    st.session_state["_prev_ui_lang"] = lang
 st.markdown(get_theme_css(lang), unsafe_allow_html=True)
 
 DEFAULT_TEMPLATE_KEY = "standard_house"
@@ -993,8 +998,105 @@ def _seed_ui_from_canon(ui_key: str, canon_key: str, fallback=None):
         st.session_state[ui_key] = list(val) if isinstance(val, list) else val
 
 
+def _lang_selectbox(
+    label: str,
+    options: list,
+    canon_key: str,
+    active_lang: str,
+    default_val=None,
+    format_func=None,
+    disabled: bool = False,
+    help: str | None = None,
+    on_change_extra=None,
+):
+    """Language-safe selectbox: isolates widget state per language while keeping English canonical state."""
+    if not options:
+        return default_val
+    fallback = default_val if (default_val in options) else options[0]
+    cur = st.session_state.get(canon_key, fallback)
+    if cur not in options:
+        cur = fallback
+        st.session_state[canon_key] = cur
+
+    ui_key = f"__w_{canon_key}_{active_lang}"
+    if ui_key not in st.session_state or st.session_state.get(ui_key) not in options:
+        st.session_state[ui_key] = cur
+
+    def _on_chg():
+        val = st.session_state.get(ui_key, fallback)
+        if val in options:
+            st.session_state[canon_key] = val
+        if on_change_extra is not None:
+            on_change_extra()
+
+    sb_kwargs = dict(
+        label=label,
+        options=options,
+        key=ui_key,
+        disabled=disabled,
+        on_change=_on_chg,
+    )
+    if format_func is not None:
+        sb_kwargs["format_func"] = format_func
+    if help is not None:
+        sb_kwargs["help"] = help
+
+    chosen = st.selectbox(**sb_kwargs)
+    if chosen not in options:
+        chosen = cur
+    st.session_state[canon_key] = chosen
+    return chosen
+
+
+def _lang_radio(
+    label: str,
+    options: list,
+    canon_key: str,
+    active_lang: str,
+    default_val=None,
+    format_func=None,
+    horizontal: bool = True,
+    label_visibility: str = "collapsed",
+):
+    """Language-safe radio: prevents format_func/label mismatch when switching FA <-> EN."""
+    if not options:
+        return default_val
+    fallback = default_val if (default_val in options) else options[0]
+    cur = st.session_state.get(canon_key, fallback)
+    if cur not in options:
+        cur = fallback
+        st.session_state[canon_key] = cur
+
+    ui_key = f"__w_{canon_key}_{active_lang}"
+    if ui_key not in st.session_state or st.session_state.get(ui_key) not in options:
+        st.session_state[ui_key] = cur
+
+    def _on_chg():
+        val = st.session_state.get(ui_key, fallback)
+        if val in options:
+            st.session_state[canon_key] = val
+
+    r_kwargs = dict(
+        label=label,
+        options=options,
+        key=ui_key,
+        horizontal=horizontal,
+        label_visibility=label_visibility,
+        on_change=_on_chg,
+    )
+    if format_func is not None:
+        r_kwargs["format_func"] = format_func
+
+    chosen = st.radio(**r_kwargs)
+    if chosen not in options:
+        chosen = cur
+    st.session_state[canon_key] = chosen
+    return chosen
+
+
 def _clear_ui_and_dynamic_keys() -> None:
     prefixes = (
+        "__w_",
         "ui_",
         "batt_v_",
         "batt_c_",
@@ -1007,7 +1109,7 @@ def _clear_ui_and_dynamic_keys() -> None:
         "storage_hours_input_",
     )
     for k in list(st.session_state.keys()):
-        if k.startswith(prefixes):
+        if k.startswith(prefixes) and k != "ui_lang":
             st.session_state.pop(k, None)
 
 
@@ -1271,7 +1373,9 @@ if "pending_load_payload" in st.session_state:
 
 
 def _on_template_change() -> None:
-    tpl_key = st.session_state.get("ui_tpl_key", initial_tpl_key)
+    tpl_key = st.session_state.get("s_tpl_key", initial_tpl_key)
+    if tpl_key not in tpl_keys:
+        tpl_key = initial_tpl_key
     st.session_state["s_tpl_key"] = tpl_key
     tpl_apps = building_templates.get(tpl_key, {}).get("appliances", [])
     if tpl_apps:
@@ -1340,7 +1444,14 @@ with st.sidebar:
     cloud_sidebar_box = st.container()
 
     with st.expander(t("sb_sys_exp", lang), expanded=True):
-        system_mode = st.selectbox(t("sb_sys_mode", lang), SYSTEM_MODES, format_func=lambda x: opt_label(x, lang), key="w_system_mode")
+        system_mode = _lang_selectbox(
+            t("sb_sys_mode", lang),
+            SYSTEM_MODES,
+            canon_key="w_system_mode",
+            active_lang=lang,
+            default_val=SYSTEM_MODES[0],
+            format_func=lambda x: opt_label(x, lang),
+        )
         is_no_pv = system_mode == "Backup Only / UPS (No PV)"
         is_no_batt = system_mode == "On-Grid (No Battery)"
         off_grid_mode = system_mode == "Off-Grid (All Loads)"
@@ -1373,35 +1484,47 @@ with st.sidebar:
             else:
                 cloud_buffer_pct = 0.0
 
-            batt_sizing_mode = st.selectbox(
+            batt_sizing_mode = _lang_selectbox(
                 t("sb_batt_method", lang),
                 BATT_SIZING_MODES,
+                canon_key="w_batt_sizing_mode",
+                active_lang=lang,
+                default_val=BATT_SIZING_MODES[0],
                 format_func=lambda x: opt_label(x, lang),
-                key="w_batt_sizing_mode",
                 help="Auto Max picks the largest of Energy, C-Rate, and Inverter Ratio. Direct Package sizes directly by the chosen Inverter Ratio (while showing actual backup hours).",
             )
-            inv_ratio_profile = st.selectbox(
+            inv_ratio_profile = _lang_selectbox(
                 t("sb_batt_rule", lang),
                 list(INV_RATIO_PROFILES.keys()),
+                canon_key="w_inv_ratio_profile",
+                active_lang=lang,
+                default_val="2x Inverter (Standard)",
                 format_func=lambda x: opt_label(x, lang),
-                key="w_inv_ratio_profile",
                 help="Total battery capacity relative to inverter rating: 1x, 1.5x, 2x, or 3x Inverter.",
             )
-            inv_ratio_mult = INV_RATIO_PROFILES[inv_ratio_profile]
+            inv_ratio_mult = INV_RATIO_PROFILES.get(inv_ratio_profile, 2.0)
 
-            batt_preset_name = st.selectbox(t("sb_batt_preset", lang), batt_names, key="w_batt_preset_name")
-            b_pre = batt_map[batt_preset_name]
+            batt_preset_name = _lang_selectbox(
+                t("sb_batt_preset", lang),
+                batt_names,
+                canon_key="w_batt_preset_name",
+                active_lang=lang,
+                default_val=batt_names[0] if batt_names else "",
+            )
+            b_pre = batt_map.get(batt_preset_name, battery_presets[0] if battery_presets else {})
 
             dod = float(b_pre.get("dod", 0.85))
             batt_eff = float(b_pre.get("eff", 0.95))
             pre_v = float(b_pre.get("voltage", 51.2))
             batt_v_key = f"batt_v_{batt_preset_name}"
-            if batt_v_key not in st.session_state:
+            if batt_v_key not in st.session_state or st.session_state.get(batt_v_key) not in VOLT_OPTIONS:
                 st.session_state[batt_v_key] = pre_v if pre_v in VOLT_OPTIONS else 51.2
-            batt_voltage = st.selectbox(
+            batt_voltage = _lang_selectbox(
                 t("sb_batt_volt", lang),
                 VOLT_OPTIONS,
-                key=batt_v_key,
+                canon_key=batt_v_key,
+                active_lang=lang,
+                default_val=pre_v if pre_v in VOLT_OPTIONS else 51.2,
             )
 
             batt_c_key = f"batt_c_{batt_preset_name}"
@@ -1423,13 +1546,15 @@ with st.sidebar:
             )
 
     with st.expander(t("sb_pv_exp", lang), expanded=False):
-        panel_preset_name = st.selectbox(
+        panel_preset_name = _lang_selectbox(
             t("sb_panel_preset", lang),
             panel_names,
-            key="w_panel_preset_name",
+            canon_key="w_panel_preset_name",
+            active_lang=lang,
+            default_val=panel_names[0] if panel_names else "",
             disabled=is_no_pv,
         )
-        p_pre = panel_map[panel_preset_name]
+        p_pre = panel_map.get(panel_preset_name, panel_presets[0] if panel_presets else {})
 
         p_watt_key = f"p_watt_{panel_preset_name}"
         if p_watt_key not in st.session_state:
@@ -1476,8 +1601,14 @@ with st.sidebar:
         t_amb_max = st.number_input(t("sb_tmax", lang), min_value=15.0, max_value=60.0, step=1.0, key="w_t_amb_max", disabled=is_no_pv)
 
     with st.expander(t("sb_inv_exp", lang), expanded=False):
-        inv_preset_name = st.selectbox(t("sb_inv_preset", lang), inv_names, key="w_inv_preset_name")
-        i_pre = inv_map[inv_preset_name]
+        inv_preset_name = _lang_selectbox(
+            t("sb_inv_preset", lang),
+            inv_names,
+            canon_key="w_inv_preset_name",
+            active_lang=lang,
+            default_val=inv_names[0] if inv_names else "",
+        )
+        i_pre = inv_map.get(inv_preset_name, inverter_presets[0] if inverter_presets else {})
 
         max_phase_share_pct = float(i_pre.get("phase_share_pct", 50.0))
 
@@ -1543,13 +1674,15 @@ with st.sidebar:
 # -------------------- KPI PLACEHOLDER + STATEFUL TAB NAVIGATION BAR --------------------
 kpi_container = st.container()
 
-active_tab = st.radio(
+active_tab = _lang_radio(
     "Navigation",
     options=NAV_TABS,
+    canon_key="active_nav_tab",
+    active_lang=lang,
+    default_val=TAB_LOADS,
     format_func=lambda x: opt_label(x, lang),
     horizontal=True,
     label_visibility="collapsed",
-    key="active_nav_tab",
 )
 
 # If user just navigated away from Tab 1, commit any pending editor edits into base_df cleanly
@@ -1560,13 +1693,14 @@ selected_tpl = st.session_state["s_tpl_key"]
 
 # -------------------- TAB 1 RENDER (ONLY WHEN ACTIVE) OR FAST READ FROM LIVE STATE --------------------
 if active_tab == TAB_LOADS:
-    _seed_ui_from_canon("ui_tpl_key", "s_tpl_key", initial_tpl_key)
-    selected_tpl = st.selectbox(
+    selected_tpl = _lang_selectbox(
         t("t1_bldg_type", lang),
         options=tpl_keys,
-        key="ui_tpl_key",
+        canon_key="s_tpl_key",
+        active_lang=lang,
+        default_val=initial_tpl_key,
         format_func=lambda k: tpl_labels.get(k, k),
-        on_change=_on_template_change,
+        on_change_extra=_on_template_change,
     )
     st.caption(t("t1_caption", lang))
 
@@ -1623,27 +1757,23 @@ if active_tab == TAB_LOADS:
 
             b_c1, b_c2, b_c3 = st.columns([1.5, 1.3, 1.1])
             with b_c1:
-                _seed_ui_from_canon("ui_bank_sort_mode", "s_bank_sort_mode", APPLIANCE_BANK_SORT_MODES[0])
-                bank_sort_mode = st.selectbox(
+                bank_sort_mode = _lang_selectbox(
                     t("t1_bank_sort", lang),
                     options=APPLIANCE_BANK_SORT_MODES,
+                    canon_key="s_bank_sort_mode",
+                    active_lang=lang,
+                    default_val=APPLIANCE_BANK_SORT_MODES[0],
                     format_func=lambda x: opt_label(x, lang),
-                    key="ui_bank_sort_mode",
-                    on_change=_sync_ui_to_canon,
-                    args=("ui_bank_sort_mode", "s_bank_sort_mode"),
                 )
-                st.session_state["s_bank_sort_mode"] = bank_sort_mode
             with b_c2:
-                _seed_ui_from_canon("ui_bank_group_filter", "s_bank_group_filter", "All Content Groups")
-                bank_group_filter = st.selectbox(
+                bank_group_filter = _lang_selectbox(
                     t("t1_bank_filter", lang),
                     options=["All Content Groups"] + CONTENT_GROUP_ORDER,
+                    canon_key="s_bank_group_filter",
+                    active_lang=lang,
+                    default_val="All Content Groups",
                     format_func=lambda x: opt_label(x, lang),
-                    key="ui_bank_group_filter",
-                    on_change=_sync_ui_to_canon,
-                    args=("ui_bank_group_filter", "s_bank_group_filter"),
                 )
-                st.session_state["s_bank_group_filter"] = bank_group_filter
             with b_c3:
                 st.write("")
                 st.write("")
@@ -1678,7 +1808,8 @@ if active_tab == TAB_LOADS:
                     st.write("")
                     st.write("")
                     if st.button(t("t1_bank_add_btn", lang), type="primary", use_container_width=True, key="btn_add_from_bank"):
-                        picked = dict(sorted_bank[int(chosen_idx)])
+                        safe_idx = int(chosen_idx) if (chosen_idx is not None and 0 <= int(chosen_idx) < len(sorted_bank)) else 0
+                        picked = dict(sorted_bank[safe_idx])
                         new_bank_row = {
                             "Select": True,
                             "Appliance": picked["Appliance"],
@@ -2034,7 +2165,7 @@ if not is_no_batt:
 
     batt_kwh_inv_ratio = (proposed_inv_kw * inv_ratio_mult) if (proposed_inv_kw > 0 and inv_ratio_mult > 0) else 0.0
 
-    if batt_sizing_mode.startswith("Direct Inverter Ratio") and batt_kwh_inv_ratio > 0:
+    if str(batt_sizing_mode or "").startswith("Direct Inverter Ratio") and batt_kwh_inv_ratio > 0:
         if batt_kwh_inv_ratio >= batt_kwh_power:
             req_batt_kwh = batt_kwh_inv_ratio
             batt_sizing_driver = f"Direct Package ({inv_ratio_profile})"
