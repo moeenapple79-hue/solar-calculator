@@ -288,9 +288,15 @@ def get_theme_css(lang: str = "en") -> str:
             display: none !important;
         }
     }
+    div[data-testid="stMetric"] {
+        background: var(--secondary-background-color, rgba(30, 41, 59, 0.35)) !important;
+        border: 1px solid rgba(148, 163, 184, 0.22) !important;
+        border-radius: 0.55rem !important;
+        padding: 0.6rem 0.78rem !important;
+    }
     div[data-testid="stMetricValue"],
     div[data-testid="stMetricValue"] > div {
-        font-size: clamp(1.1rem, 1.55vw, 1.65rem) !important;
+        font-size: clamp(1.05rem, 1.45vw, 1.55rem) !important;
         line-height: 1.25 !important;
         white-space: normal !important;
         overflow: visible !important;
@@ -323,37 +329,59 @@ def get_theme_css(lang: str = "en") -> str:
     div[data-testid="stMetric"] {
         direction: rtl !important;
         text-align: right !important;
+        display: flex !important;
+        flex-direction: column !important;
+        align-items: stretch !important;
     }
-    div[data-testid="stMetricLabel"],
+    div[data-testid="stMetricLabel"] {
+        width: 100% !important;
+        display: flex !important;
+        justify-content: flex-start !important;
+        direction: rtl !important;
+        text-align: right !important;
+    }
     div[data-testid="stMetricLabel"] > div,
     div[data-testid="stMetricLabel"] p {
+        direction: rtl !important;
+        unicode-bidi: plaintext !important;
+        text-align: right !important;
+        white-space: normal !important;
+        overflow: visible !important;
+        text-overflow: clip !important;
+    }
+    div[data-testid="stMetricValue"] {
+        width: 100% !important;
+        display: flex !important;
+        justify-content: flex-end !important;
+        direction: ltr !important;
+        unicode-bidi: isolate !important;
+        text-align: right !important;
+    }
+    div[data-testid="stMetricValue"] > div,
+    div[data-testid="stMetricValue"] * {
+        direction: ltr !important;
+        unicode-bidi: isolate !important;
+        font-size: clamp(1.05rem, 1.45vw, 1.55rem) !important;
+        line-height: 1.25 !important;
+        white-space: normal !important;
+        overflow: visible !important;
+        text-overflow: clip !important;
+        text-align: right !important;
+    }
+    div[data-testid="stMetricDelta"] {
+        width: 100% !important;
+        display: flex !important;
+        justify-content: flex-start !important;
+        direction: rtl !important;
+        text-align: right !important;
+    }
+    div[data-testid="stMetricDelta"] > div {
         direction: rtl !important;
         unicode-bidi: plaintext !important;
         white-space: normal !important;
         overflow: visible !important;
         text-overflow: clip !important;
-    }
-    div[data-testid="stMetricValue"],
-    div[data-testid="stMetricValue"] > div,
-    div[data-testid="stMetricValue"] * {
-        direction: ltr !important;
-        unicode-bidi: isolate !important;
-        font-size: clamp(1.1rem, 1.55vw, 1.6rem) !important;
-        line-height: 1.25 !important;
-        white-space: normal !important;
-        overflow: visible !important;
-        text-overflow: clip !important;
-        justify-content: flex-end !important;
-        text-align: left !important;
-    }
-    div[data-testid="stMetricDelta"],
-    div[data-testid="stMetricDelta"] > div {
-        direction: ltr !important;
-        unicode-bidi: isolate !important;
-        white-space: normal !important;
-        overflow: visible !important;
-        text-overflow: clip !important;
-        justify-content: flex-end !important;
+        text-align: right !important;
     }
     input[type="number"] {
         direction: ltr !important;
@@ -604,6 +632,7 @@ TEXTS: dict[str, dict[str, str]] = {
     "t7_inc_appx": {"en": "Include Engineering Appendix", "fa": "افزودن پیوست مهندسی (MPPT، کنتورها و BoS) به فایل Word"},
     "t7_theme_lbl": {"en": "Proposal Visual & Print Style", "fa": "قالب ظاهری و چاپی پروپوزال (مقایسه‌ای)"},
     "t7_inc_scen": {"en": "Include Comparative Scenarios & Simultaneous Load Matrix", "fa": "درج جداول مقایسه سناریوها و چک توان لحظه‌ای در پروپوزال"},
+    "t7_inc_charts": {"en": "Include Analytical Visual Charts (Scenarios & 24h Flow)", "fa": "درج نمودارهای تحلیلی (مقایسه سناریوها و تراز ۲۴ ساعته) در پروپوزال"},
     "t7_gen_btn": {"en": "Generate / Refresh Technical Proposal (.docx)", "fa": "تولید / بروزرسانی فایل پروپوزال فنی (.docx)"},
     "t7_dl_btn": {"en": "Download Technical Proposal (.docx)", "fa": "دانلود فایل پروپوزال فنی (.docx)"},
 
@@ -628,6 +657,218 @@ TEXTS: dict[str, dict[str, str]] = {
     "t8_ch_btn": {"en": "Generate / Refresh Visual Engineering Charts", "fa": "تولید / بروزرسانی نمودارهای مهندسی"},
     "t8_xl_btn": {"en": "Generate / Refresh Engineering Audit Report (.xlsx)", "fa": "تولید / بروزرسانی گزارش اکسل مهندسی (.xlsx)"},
     "t8_xl_dl": {"en": "Download Full Engineering Audit Report (.xlsx)", "fa": "دانلود گزارش کامل اکسل مهندسی (.xlsx)"},
+
+    # Sidebar Tooltips & Help Texts
+    "help_batt_method": {
+        "en": "Auto Max picks the largest of Energy, C-Rate, and Inverter Ratio. Direct Package sizes directly by the chosen Inverter Ratio (while showing actual backup hours).",
+        "fa": "حالت «حداکثر خودکار» بزرگ‌ترین مقدار بین انرژی، C-Rate و نسبت اینورتر را انتخاب می‌کند. حالت «پکیج مستقیم» ظرفیت را مستقیم از نسبت اینورتر می‌گیرد و دوام واقعی را نمایش می‌دهد.",
+    },
+    "help_batt_rule": {
+        "en": "Total battery capacity relative to inverter rating: 1x, 1.5x, 2x, or 3x Inverter.",
+        "fa": "ظرفیت کل بانک باتری نسبت به توان نامی اینورتر (۱، ۱.۵، ۲ یا ۳ برابر اینورتر).",
+    },
+    "help_batt_crate": {
+        "en": "Continuous discharge C-rate limit (e.g., 0.5C for LV LiFePO4, 0.8C-1.0C for HV LiFePO4).",
+        "fa": "حداکثر نرخ تخلیه پیوسته مجاز باتری (معمولاً 0.5C برای ولتاژ پایین LV و 0.8C تا 1.0C برای ولتاژ بالا HV).",
+    },
+    "help_inv_surge": {
+        "en": "Safe short-term overload factor for motor starting without tripping (typically 1.5x for hybrid inverters).",
+        "fa": "ضریب ایمن اضافه‌بار کوتاه‌مدت اینورتر هنگام استارت موتور بدون تریپ شدن (معمولاً ۱.۵ برابر توان نامی).",
+    },
+    "help_inv_dcac": {
+        "en": "Maximum allowed PV array kWp divided by Inverter kW to prevent heavy clipping (typically 1.20-1.25).",
+        "fa": "حداکثر نسبت مجاز توان پنل (kWp) به توان اینورتر (kW) برای جلوگیری از کلیپینگ شدید (معمولاً ۱.۲۰ تا ۱.۲۵).",
+    },
+    "help_inv_full_peak": {
+        "en": "Ensures the inverter can handle all selected appliances running simultaneously (running_kw / PF).",
+        "fa": "تضمین می‌کند اینورتر بتواند ۱۰۰٪ بارهای انتخاب‌شده را در صورت روشن شدن هم‌زمان تحمل کند (running_kw / PF).",
+    },
+    "help_bank_sync": {
+        "en": "Copy all loads in the current table into the reusable bank (keeps existing entries; adds (2), (3) if specs differ).",
+        "fa": "کپی تمام بارهای جدول فعلی در بانک وسایل قابل استفاده مجدد (موارد قبلی حفظ می‌شوند و در صورت تفاوت مشخصات با شماره (2)، (3) ذخیره می‌شوند).",
+    },
+    "help_chk_vfd": {
+        "en": "Adds a Full-Load Soft-Starter/VFD column capping motor starting surge (useful when surge drives inverter size).",
+        "fa": "ستون سناریوی تمام‌بار با سافت‌استارتر/VFD را اضافه می‌کند تا جریان هجومی موتور محدود شود (مفید هنگام تعیین‌کنندگی هجومی موتور).",
+    },
+    "help_chk_ups": {
+        "en": "Builds 3 to 4 independent Inverter + Battery (No PV) scenarios below the Solar scenarios.",
+        "fa": "۳ تا ۴ سناریوی مستقل UPS (اینورتر + باتری بدون پنل خورشیدی) زیر جدول سناریوهای خورشیدی می‌سازد.",
+    },
+
+    # Tab 1 Manual Form Fields
+    "f_appliance": {"en": "Appliance", "fa": "نام وسیله / مصرف‌کننده"},
+    "f_appliance_ph": {"en": "e.g. Elevator 10kW or Split AC", "fa": "مثلاً آسانسور ۱۰ کیلووات یا کولر گازی"},
+    "f_category": {"en": "Category", "fa": "دسته‌بندی"},
+    "f_phase": {"en": "Phase", "fa": "فاز"},
+    "f_qty": {"en": "Qty", "fa": "تعداد"},
+    "f_power_w": {"en": "Power (W)", "fa": "توان (W)"},
+    "f_hours": {"en": "Hours/Day", "fa": "ساعت/روز"},
+    "f_window": {"en": "Usage Window", "fa": "بازه مصرف"},
+    "f_surge": {"en": "Surge", "fa": "ضریب هجومی"},
+    "f_critical": {"en": "Critical", "fa": "اضطراری (ATS)"},
+
+    # Tab 2 Captions, Deltas & Warnings
+    "t2_overview_cap": {
+        "en": "Governing Inverter Criterion: **{driver}** | Connected Load: **{conn:.2f} kW** | Diversified: **{eff:.2f} kW** | System Peak w/ Surge: **{peak:.2f} kW** | Inverter Surge Cap ({sf:g}x): **{scap:.1f} kW** | {mppt_note}",
+        "fa": "معیار تعیین‌کننده اینورتر: **{driver}** | بار متصل: **{conn:.2f} kW** | بار هم‌زمان: **{eff:.2f} kW** | پیک با هجومی: **{peak:.2f} kW** | سقف هجومی اینورتر ({sf:g}x): **{scap:.1f} kW** | {mppt_note}",
+    },
+    "t2_ups_mode_tag": {"en": "UPS / No-PV Mode", "fa": "حالت UPS (بدون پنل)"},
+    "t2_warn_fixed_inv": {
+        "en": "Fixed inverter rating ({inv:g} kW) is below calculated minimum ({min_kva:.2f} kVA driven by {driver}). Consider increasing the inverter size or setting Fixed Rating to 0 (Auto).",
+        "fa": "ظرفیت ثابت انتخاب‌شده برای اینورتر ({inv:g} kW) کمتر از حداقل محاسباتی ({min_kva:.2f} kVA بر اساس {driver}) است. ظرفیت اینورتر را افزایش دهید یا روی 0 (خودکار) بگذارید.",
+    },
+    "t2_warn_motor_surge": {
+        "en": "Single motor starting peak ({mpeak:.1f} kW) exceeds {sf:g}x surge capability of a {inv:g} kW inverter ({scap:.1f} kW): consider a larger inverter or soft-starter/VFD.",
+        "fa": "پیک استارت سنگین‌ترین موتور ({mpeak:.1f} kW) از سقف تحمل هجومی {sf:g} برابری اینورتر {inv:g} kW ({scap:.1f} kW) بیشتر است؛ اینورتر بزرگ‌تر یا سافت‌استارتر/VFD در نظر بگیرید.",
+    },
+    "t2_d_surge_peak": {"en": "Surge Peak: {val:.2f} kW", "fa": "پیک هجومی: {val:.2f} kW"},
+    "t2_d_min_calc": {"en": "Min calc: {val:.2f} kVA", "fa": "حداقل محاسباتی: {val:.2f} kVA"},
+    "t2_na_nopv": {"en": "N/A (No PV)", "fa": "ندارد (بدون پنل)"},
+    "t2_0kwp_ups": {"en": "0 kWp (UPS)", "fa": "0 kWp (UPS)"},
+    "t2_cap_auto_str": {
+        "en": "Auto Strings: **{ts}** (across {mppts} MPPTs)",
+        "fa": "استرینگ خودکار: **{ts}** (روی {mppts} ورودی MPPT)",
+    },
+    "t2_cap_auto_pps": {
+        "en": "Panels / String: **{pps}** (Valid Range: {nmin} to {nmax})",
+        "fa": "پنل در هر استرینگ: **{pps}** (بازه مجاز: {nmin} تا {nmax})",
+    },
+    "t2_err_auto_str": {
+        "en": "Auto stringing could not fit all {req} panels cleanly within current MPPT limits ({mppts} MPPTs x {max_s} strings, {nmin}-{nmax} panels/string). Select a larger inverter preset or adjust stringing manually.",
+        "fa": "چیدمان خودکار نتوانست هر {req} پنل را داخل محدودیت MPPT فعلی ({mppts} MPPT × {max_s} استرینگ، {nmin} تا {nmax} پنل در استرینگ) جا دهد. اینورتر بزرگ‌تر انتخاب کنید یا چیدمان را دستی تنظیم کنید.",
+    },
+    "t2_d_dcac": {"en": "DC/AC: {val:.2f}", "fa": "نسبت DC/AC: {val:.2f}"},
+    "t2_d_factor": {"en": "Factor x{val:.2f}", "fa": "ضریب فضا ×{val:.2f}"},
+    "t2_d_voc": {"en": "Voc@{tmin:g}C: {voc:.1f}V", "fa": "Voc در {tmin:g}°C: {voc:.1f}V"},
+    "t2_pcs": {"en": "{nmin}-{nmax} pcs", "fa": "{nmin}-{nmax} عدد"},
+
+    # Tab 3 Captions, Deltas & Warnings (Matches user screenshot!)
+    "t3_d_cloud_incl": {"en": "Incl. Cloud Buffer: +{val:.2f} kWh", "fa": "شامل ذخیره ابری: +{val:.2f} kWh"},
+    "t3_d_ups_outage": {"en": "UPS Outage: {h:g}h", "fa": "قطعی UPS: {h:g} ساعت"},
+    "t3_d_discharge": {"en": "Discharge: {val:.1f} kW", "fa": "تخلیه پیوسته: {val:.1f} kW"},
+    "t3_cap_breakdown": {
+        "en": "Sizing Breakdown -> Energy: **{e:.2f} kWh** | Backup Peak C-Rate ({pk:.2f} kW @ {cr:g}C): **{pw:.2f} kWh** | Inverter Ratio ({rm:g}x of {inv:g} kW): **{ir:.2f} kWh**",
+        "fa": "جزئیات سایزینگ باتری ← معیار انرژی: **{e:.2f} kWh** | معیار C-Rate پیک بکاپ ({pk:.2f} kW در {cr:g}C): **{pw:.2f} kWh** | نسبت اینورتر ({rm:g} برابر {inv:g} kW): **{ir:.2f} kWh**",
+    },
+    "t3_d_backed_day": {"en": "Backed Day: {val:.2f} kWh", "fa": "روز تحت پوشش: {val:.2f} kWh"},
+    "t3_d_gen_vs_need": {"en": "Gen {gen:.1f} vs Need {need:.1f}", "fa": "تولید {gen:.1f} در برابر نیاز {need:.1f}"},
+    "t3_d_charge_at": {"en": "@ ~{val:.1f} kW", "fa": "با توان ~{val:.1f} kW"},
+    "t3_warn_pv_deficit": {
+        "en": "PV daily generation ({gen:.1f} kWh/day) is below Daytime Load + Battery Recharge requirement ({need:.1f} kWh/day). In Off-Grid mode or extended outages, the battery may not recharge to 100% from solar alone; consider adding PV panels or using grid assist.",
+        "fa": "تولید روزانه پنل‌های خورشیدی ({gen:.1f} kWh/روز) کمتر از مجموع مصرف روزانه + انرژی لازم برای شارژ مجدد باتری ({need:.1f} kWh/روز) است. در حالت آف‌گرید یا قطعی‌های طولانی، باتری صرفاً با خورشید به ۱۰۰٪ شارژ نمی‌رسد؛ افزودن پنل یا استفاده از کمک برق شهر (Grid Assist) توصیه می‌شود.",
+    },
+    "t3_cap_multiday": {
+        "en": "Multi-day / >12h autonomy reserve ({h:g}h total) adds **+{val:.2f} kWh** beyond the single-night profile.",
+        "fa": "ذخیره پشتیبانی بیش از ۱۲ ساعت / چندروزه (کل {h:g} ساعت) معادل **+{val:.2f} kWh** به پروفیل یک‌شبه اضافه کرده است.",
+    },
+    "t3_warn_batt_small": {
+        "en": "Selected package ({gross:.1f} kWh gross / {usable:.1f} kWh usable AC) is smaller than full {h:g}h backup energy need ({need:.1f} kWh gross). Estimated autonomy at {pk:.1f} kW backup peak: ~{aut:.1f} hours.",
+        "fa": "ظرفیت پکیج انتخابی ({gross:.1f} kWh کل / {usable:.1f} kWh قابل استفاده AC) کمتر از نیاز انرژی کامل {h:g} ساعت پشتیبانی ({need:.1f} kWh کل) است. دوام تخمینی در پیک بار اضطراری {pk:.1f} kW حدود {aut:.1f} ساعت خواهد بود.",
+    },
+    "t3_info_crate": {
+        "en": "Note: At {cr:g}C continuous discharge, a {gross:.1f} kWh battery delivers up to {cont:.1f} kW continuously (sufficient for {pk:.1f} kW backup peak, but below the {inv:g} kW inverter max rating). Select a higher Inverter Ratio or higher C-rate battery if full inverter load on battery is required.",
+        "fa": "نکته: با نرخ تخلیه پیوسته {cr:g}C، بانک باتری {gross:.1f} kWh حداکثر {cont:.1f} kW توان پیوسته می‌دهد (برای پیک بار اضطراری {pk:.1f} kW کافی است، اما کمتر از سقف {inv:g} kW اینورتر است). در صورت نیاز به کشیدن کل توان اینورتر از باتری، نسبت باتری یا C-Rate بالاتر انتخاب کنید.",
+    },
+
+    # Tab 4
+    "t4_err_unassigned": {"en": "Unassigned / Pin conflict loads: {items}", "fa": "بارهای تخصیص‌نیافته / تداخل قفل فاز و کنتور: {items}"},
+
+    # Tab 6 Messages & UPS Captions
+    "t6_no_heavy_info": {
+        "en": "No heavy or optional loads are currently selected for comparison. Pick one or more appliances above (e.g., Chiller, Elevator, Split ACs, or Jet Pump) to compare Optimized vs. Full-Load impact.",
+        "fa": "در حال حاضر هیچ بار سنگین یا اختیاری برای مقایسه انتخاب نشده است. یک یا چند وسیله (مثل چیلر، آسانسور، کولر گازی یا پمپ) را در کادر بالا انتخاب کنید تا اثر حذف آن‌ها مقایسه شود.",
+    },
+    "t6_save_a_vs_b": {
+        "en": "Keeping {loads} on Grid-Only (Scenario A) reduces inverter size by **{inv:g} kW** and battery capacity by **{batt:.1f} kWh** compared to Full DOL (Scenario B).",
+        "fa": "نگه داشتن بارهای ({loads}) صرفاً روی برق شهر (سناریو A)، ظرفیت اینورتر را **{inv:g} kW** و بانک باتری را **{batt:.1f} kWh** نسبت به حالت تمام‌بار (سناریو B) کاهش می‌دهد.",
+    },
+    "t6_save_vfd": {
+        "en": "Adding a Soft-Starter / VFD (Scenario C, Surge <= {cap:g}x) cuts the Full-Load inverter requirement by **{inv:g} kW** compared to Direct-On-Line starting (Scenario B).",
+        "fa": "افزودن سافت‌استارتر / VFD (سناریو C با سقف هجومی ≤ {cap:g}x)، ظرفیت اینورتر تمام‌بار را **{inv:g} kW** نسبت به راه‌اندازی مستقیم (سناریو B) کاهش می‌دهد.",
+    },
+    "t6_vfd_same": {
+        "en": "Soft-Starter / VFD (Scenario C) lowers motor starting surge, but Full-Load inverter rating stays unchanged because **{driver}** (not motor surge) is the governing sizing limit.",
+        "fa": "سافت‌استارتر / VFD (سناریو C) جریان هجومی استارت موتور را کاهش می‌دهد، اما ظرفیت نهایی اینورتر تمام‌بار تغییر نمی‌کند چون معیار حاکم **{driver}** است نه هجومی موتور.",
+    },
+    "t6_ups_cap": {
+        "en": "Grid-charged backup options with zero PV panels: Economy Essential ({sh:g}h), Comfort Essential ({lh:g}h), and Full-Load ({sh:g}h){vfd_part}",
+        "fa": "گزینه‌های برق اضطراری شارژ از شبکه بدون پنل خورشیدی: اقتصادی ضروری ({sh:g} ساعت)، آسایش ضروری ({lh:g} ساعت) و تمام‌بار ({sh:g} ساعت){vfd_part}",
+    },
+    "t6_ups_vfd_part": {
+        "en": " with optional Soft-Starter/VFD (<= {cap:g}x).",
+        "fa": " به همراه سناریوی سافت‌استارتر/VFD (≤ {cap:g}x).",
+    },
+    "t6_d_base_a": {"en": "Auto Baseline (A)", "fa": "مرجع خودکار (A)"},
+    "t6_d_man_vs_a": {"en": "Manual {delta} vs A", "fa": "دستی ({delta} نسبت به A)"},
+    "t6_d_man_eq_a": {"en": "Manual (= A)", "fa": "دستی (برابر A)"},
+    "t6_d_vs_a": {"en": "{delta} vs A", "fa": "{delta} نسبت به A"},
+    "t6_d_eq_a": {"en": "Same Inv. as A", "fa": "هم‌ظرفیت با A"},
+    "t6_d_base_ups": {"en": "Baseline UPS", "fa": "مرجع UPS-1"},
+    "t6_d_vs_ups1": {"en": "{dinv} / {dbatt} vs UPS-1", "fa": "{dinv} | {dbatt} نسبت به UPS-1"},
+
+    # Tab 7 Messages & Captions
+    "t7_info_summary": {
+        "en": "**Proposal Source:** {src}  |  **Inverter:** {inv:g} kW ({ph}, Surge Cap: {scap:.1f} kW)  |  **Battery:** {batt:.1f} kWh ({ah:.0f} Ah @ {bv:g}V, Usable AC: {usable:.1f} kWh, Autonomy: ~{aut:.1f}h)  |  **PV Array:** {pv_part}",
+        "fa": "**منبع مشخصات پروپوزال:** {src}  |  **اینورتر:** {inv:g} kW ({ph}، سقف هجومی: {scap:.1f} kW)  |  **باتری:** {batt:.1f} kWh ({ah:.0f} Ah در {bv:g}V، قابل استفاده AC: {usable:.1f} kWh، دوام: ~{aut:.1f} ساعت)  |  **آرایه پنل:** {pv_part}",
+    },
+    "t7_pv_part": {
+        "en": "{n} x {pw:g}W = {kwp:.2f} kWp ({ts}x{pps} str, DC/AC: {dcac:.2f}, Gen: ~{gmin:.0f}-{gmax:.0f} kWh/d, Pergola Roof: ~{perg:.0f} m2)",
+        "fa": "{n} × {pw:g}W = {kwp:.2f} kWp ({ts}×{pps} استرینگ، DC/AC: {dcac:.2f}، تولید: ~{gmin:.0f} تا {gmax:.0f} kWh/روز، بام پرگولا: ~{perg:.0f} m²)",
+    },
+    "t7_src_manual": {"en": "Company Proposal (Manual) — Synced with Tab 6 & Full BoS Recalculated", "fa": "پیشنهاد شرکت (دستی) — همگام با تب ۶ با بازمحاسبه کامل BoS"},
+    "t7_src_auto": {"en": "Auto-Locked to {base}", "fa": "قفل خودکار روی {base}"},
+    "t7_mppt_chk": {"en": "Proposal MPPT Check: {msg}", "fa": "کنترل MPPT پروپوزال: {msg}"},
+    "t7_cap_mppt": {"en": "Recalculated MPPT Stringing:", "fa": "استرینگ‌بندی MPPT بازمحاسبه‌شده:"},
+    "t7_cap_cables": {"en": "Recalculated Cables (DC, Battery & AC Feeder):", "fa": "کابل‌های بازمحاسبه‌شده (DC، باتری و فیدر AC):"},
+    "t7_cap_prot": {"en": "Recalculated Protection Devices (Breakers, RCDs & SPDs):", "fa": "تجهیزات حفاظتی بازمحاسبه‌شده (فیوزها، RCD و برق‌گیرها):"},
+    "t7_stale_docx": {
+        "en": "Inputs changed since last generation. Click 'Generate / Refresh Technical Proposal' to update the file.",
+        "fa": "ورودی‌ها پس از آخرین تولید تغییر کرده‌اند. برای به‌روزرسانی فایل دوباره روی دکمه تولید پروپوزال کلیک کنید.",
+    },
+
+    # Tab 8 Captions & Warnings
+    "t8_cap_sc_sheet": {
+        "en": "Included as a dedicated 'Scenario Comparison' worksheet in the exported Excel audit report.",
+        "fa": "به‌عنوان شیت مجزای «مقایسه سناریوها» در گزارش اکسل خروجی قرار می‌گیرد.",
+    },
+    "t8_cap_ups_sheet": {
+        "en": "Included as a dedicated 'UPS Scenarios (No PV)' worksheet in the exported Excel audit report.",
+        "fa": "به‌عنوان شیت مجزای «سناریوهای UPS» در گزارش اکسل خروجی قرار می‌گیرد.",
+    },
+    "t8_warn_nompl": {
+        "en": "PNG chart rendering requires 'matplotlib' and 'pillow' in requirements.txt. Native Excel charts will still be exported.",
+        "fa": "رندر نمودارهای PNG نیازمند نصب matplotlib و pillow در requirements.txt است. نمودارهای بومی اکسل همچنان خروجی گرفته می‌شوند.",
+    },
+    "t8_stale_charts": {
+        "en": "Inputs changed since charts were generated. Click 'Generate / Refresh Visual Engineering Charts' to update.",
+        "fa": "ورودی‌ها پس از آخرین تولید نمودار تغییر کرده‌اند. برای به‌روزرسانی روی دکمه تولید نمودارها کلیک کنید.",
+    },
+    "t8_stale_xl": {
+        "en": "Inputs changed since last export. Click 'Generate / Refresh Engineering Audit Report' to update the file.",
+        "fa": "ورودی‌ها پس از آخرین خروجی اکسل تغییر کرده‌اند. برای به‌روزرسانی دوباره روی تولید گزارش اکسل کلیک کنید.",
+    },
+
+    # Cloud Sidebar Messages
+    "cl_proj_ph": {"en": "e.g. Darbandi_NorthTehran_4Unit", "fa": "مثلاً Darbandi_NorthTehran_4Unit"},
+    "cl_warn_exists": {
+        "en": "Project '{name}' already exists in Cloud. Rename it to save separately, or confirm overwrite below.",
+        "fa": "پروژه «{name}» از قبل در کلاد وجود دارد. برای ذخیره جداگانه نام را تغییر دهید یا تیک جایگزینی زیر را بزنید.",
+    },
+    "cl_warn_empty": {"en": "Enter a project name before saving.", "fa": "پیش از ذخیره، یک نام برای پروژه وارد کنید."},
+    "cl_ok_saved": {"en": "Saved '{name}' to cloud.", "fa": "پروژه «{name}» با موفقیت در کلاد ذخیره شد."},
+    "cl_err_save": {"en": "Save failed: {exc}", "fa": "خطا در ذخیره‌سازی: {exc}"},
+    "cl_cap_upd": {"en": "Updated (UTC): {ts}", "fa": "آخرین ویرایش (UTC): {ts}"},
+    "cl_err_notfound": {"en": "Project record not found or payload is invalid.", "fa": "رکورد پروژه یافت نشد یا ساختار فایل نامعتبر است."},
+    "cl_err_load": {"en": "Load failed: {exc}", "fa": "خطا در بارگذاری پروژه: {exc}"},
+    "cl_ok_del": {"en": "Deleted '{name}'.", "fa": "پروژه «{name}» حذف شد."},
+    "cl_err_del": {"en": "Delete failed: {exc}", "fa": "خطا در حذف پروژه: {exc}"},
+    "cl_cap_empty": {"en": "No saved projects in cloud database yet.", "fa": "هنوز پروژه‌ای در دیتابیس کلاد ذخیره نشده است."},
+    "cl_info_nocfg": {
+        "en": "Cloud DB not configured yet. Add SUPABASE_URL and SUPABASE_KEY in Streamlit Cloud Settings -> Secrets.",
+        "fa": "دیتابیس کلاد هنوز تنظیم نشده است. مقادیر SUPABASE_URL و SUPABASE_KEY را در بخش Secrets تنظیمات Streamlit Cloud وارد کنید.",
+    },
+    "cl_err_json": {"en": "Invalid JSON file: {exc}", "fa": "فایل JSON نامعتبر است: {exc}"},
 }
 
 
