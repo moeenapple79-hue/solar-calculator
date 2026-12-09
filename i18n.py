@@ -144,14 +144,42 @@ def _reshape_persian_word(s: str) -> str:
     return "".join(out)
 
 
+def _mpl_has_native_bidi() -> bool:
+    """
+    Matplotlib >= 3.11 integrates libraqm + HarfBuzz + SheenBidi natively and
+    shapes/reorders RTL scripts (Persian/Arabic) automatically.
+    Pre-shaping or manually reversing text on Matplotlib >= 3.11 causes double-BiDi
+    reordering (rendering Persian backwards).
+    """
+    try:
+        import matplotlib  # type: ignore
+        ver_str = str(getattr(matplotlib, "__version__", "0.0"))
+        parts = re.findall(r"\d+", ver_str)
+        if len(parts) >= 2:
+            return (int(parts[0]), int(parts[1])) >= (3, 11)
+    except Exception:
+        pass
+    return False
+
+
+def _is_ltr_token(tok: str) -> bool:
+    if not tok:
+        return False
+    ch = tok[0]
+    return (ch.isascii() and ch.isalnum()) or ("۰" <= ch <= "۹") or ("٠" <= ch <= "٩")
+
+
 def _bidi_reorder_line(line: str) -> str:
-    """Visual RTL reorder preserving LTR runs (ASCII words, numbers, units like kW/kVA/400V)."""
+    """Visual RTL reorder preserving LTR runs (Latin words, ASCII & Persian/Arabic digits, units like kW/kVA/400V)."""
     shaped = _reshape_persian_word(line)
-    # Tokenize into LTR runs (numbers/Latin/units) vs RTL/neutral segments
-    tokens = re.findall(r"[A-Za-z0-9][A-Za-z0-9._/%:+\-]*|[^A-Za-z0-9]+", shaped)
+    # Tokenize into LTR runs (Latin/ASCII digits/Persian digits) vs RTL/neutral segments
+    tokens = re.findall(
+        r"[A-Za-z0-9۰-۹٠-٩][A-Za-z0-9۰-۹٠-٩._/%:+\-]*|[^A-Za-z0-9۰-۹٠-٩]+",
+        shaped,
+    )
     visual_parts: list[str] = []
     for tok in reversed(tokens):
-        if tok and tok[0].isascii() and tok[0].isalnum():
+        if _is_ltr_token(tok):
             visual_parts.append(tok)
         else:
             visual_parts.append(tok[::-1].translate(_MIRROR_MAP))
@@ -160,12 +188,18 @@ def _bidi_reorder_line(line: str) -> str:
 
 def shape_fa_for_mpl(text: str, lang: str = "fa") -> str:
     """
-    Prepare Persian text for Matplotlib rendering.
-    Returns untouched text when lang != 'fa' or when text has no Persian/Arabic characters.
+    Prepare Persian text for Matplotlib rendering with automatic version gating:
+    - Matplotlib >= 3.11 (libraqm/HarfBuzz/SheenBidi): pass logical UTF-8 text straight through.
+    - Matplotlib < 3.11 (legacy FreeType): reshape contextual glyphs & apply visual BiDi reorder.
     """
     s = str(text)
     if lang != "fa" or not _has_rtl(s):
         return s
+
+    if _mpl_has_native_bidi():
+        # Matplotlib 3.11+ natively shapes & reorders Persian/Arabic via libraqm.
+        return s
+
     lines = s.split("\n")
     out_lines: list[str] = []
     for ln in lines:
