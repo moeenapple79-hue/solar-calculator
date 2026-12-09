@@ -243,14 +243,86 @@ def _set_para_rtl(para, align=WD_ALIGN_PARAGRAPH.RIGHT, space_before=2, space_af
     pf.line_spacing = line_spacing
 
 
-def _add_run(
+_RTL_CHAR_RE = re.compile(r"[\u0600-\u06ff\ufb50-\ufeff]")
+_LTR_RUN_RE = re.compile(
+    r"(?:(?:<=|>=|[~±≤≥])\s*)?[A-Za-z0-9]"
+    r"(?:(?:(?!\s\+\s)[A-Za-z0-9._/%:+\-×²³°=<>\(\)\[\] ])*[A-Za-z0-9²³%°\)\]])?"
+)
+
+
+def _has_rtl(s: str) -> bool:
+    return bool(_RTL_CHAR_RE.search(str(s)))
+
+
+def _balance_trailing_parens(seg: str) -> tuple[str, str]:
+    tail = ""
+    while seg:
+        if seg.endswith(")") and seg.count(")") > seg.count("("):
+            tail = seg[-1] + tail
+            seg = seg[:-1]
+        elif seg.endswith("]") and seg.count("]") > seg.count("["):
+            tail = seg[-1] + tail
+            seg = seg[:-1]
+        else:
+            break
+    m = re.search(r"[\s:,\-—|]+$", seg)
+    if m:
+        tail = m.group(0) + tail
+        seg = seg[: m.start()]
+    return seg, tail
+
+
+def _split_bidi_runs(text: str) -> list[tuple[str, bool]]:
+    """
+    Split mixed Persian + technical/numeric text into explicit RTL and LTR runs so
+    Microsoft Word never reverses numbers next to Latin units (e.g., '30 kW', '45.0 kW',
+    '60.7 kWh (152 Ah)', '~79 m²', '1405/09/18').
+    """
+    s = str(text)
+    if not s:
+        return [("", True)]
+    if not _has_rtl(s):
+        return [(s, False)]
+
+    parts: list[tuple[str, bool]] = []
+    pos = 0
+    for m in _LTR_RUN_RE.finditer(s):
+        st, en = m.start(), m.end()
+        if st < pos:
+            continue
+        seg = s[st:en]
+        if st > pos and s[st - 1] == "(" and seg.count(")") > seg.count("("):
+            st -= 1
+            seg = s[st:en]
+        seg_clean, tail = _balance_trailing_parens(seg)
+        if not seg_clean:
+            continue
+        if st > pos:
+            parts.append((s[pos:st], True))
+        parts.append((seg_clean, False))
+        pos = en - len(tail)
+    if pos < len(s):
+        parts.append((s[pos:], True))
+
+    merged: list[tuple[str, bool]] = []
+    for txt, is_r in parts:
+        if not txt:
+            continue
+        if merged and merged[-1][1] == is_r:
+            merged[-1] = (merged[-1][0] + txt, is_r)
+        else:
+            merged.append((txt, is_r))
+    return merged or [(s, True)]
+
+
+def _add_single_run(
     para,
     text: str,
     font_name: str = "Tahoma",
     size_pt: float = 9.0,
     bold: bool = False,
     color: RGBColor | None = None,
-    rtl: bool = True,
+    is_rtl: bool = True,
 ):
     run = para.add_run(str(text))
     run.font.name = font_name
@@ -266,9 +338,40 @@ def _add_run(
     rFonts.set(qn("w:ascii"), font_name)
     rFonts.set(qn("w:hAnsi"), font_name)
     rFonts.set(qn("w:cs"), font_name)
-    if rtl and rPr.find(qn("w:rtl")) is None:
-        rPr.append(OxmlElement("w:rtl"))
+
+    for old_rtl in rPr.findall(qn("w:rtl")):
+        rPr.remove(old_rtl)
+    rtl_el = OxmlElement("w:rtl")
+    rtl_el.set(qn("w:val"), "1" if is_rtl else "0")
+    rPr.append(rtl_el)
+
+    for old_lang in rPr.findall(qn("w:lang")):
+        rPr.remove(old_lang)
+    lang_el = OxmlElement("w:lang")
+    lang_el.set(qn("w:val"), "en-US")
+    lang_el.set(qn("w:bidi"), "fa-IR")
+    rPr.append(lang_el)
     return run
+
+
+def _add_run(
+    para,
+    text: str,
+    font_name: str = "Tahoma",
+    size_pt: float = 9.0,
+    bold: bool = False,
+    color: RGBColor | None = None,
+    rtl: bool = True,
+):
+    s = str(text)
+    if s == "" or not rtl:
+        return _add_single_run(para, s, font_name=font_name, size_pt=size_pt, bold=bold, color=color, is_rtl=False)
+    last_run = None
+    for seg_txt, seg_rtl in _split_bidi_runs(s):
+        last_run = _add_single_run(
+            para, seg_txt, font_name=font_name, size_pt=size_pt, bold=bold, color=color, is_rtl=seg_rtl
+        )
+    return last_run
 
 
 def _add_word_field(para, field_name: str, font_name: str = "Tahoma", size_pt: float = 7.5, color: RGBColor | None = None) -> None:
@@ -345,6 +448,9 @@ def _write_cell(
     margins: tuple[int, int, int, int] = (65, 65, 90, 90),
 ) -> None:
     cell.text = ""
+    if cell.paragraphs and cell.paragraphs[0].runs:
+        for _er in list(cell.paragraphs[0].runs):
+            cell.paragraphs[0]._p.remove(_er._r)
     cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
     _set_cell_margins(cell, *margins)
     if fill_hex is not None:
@@ -352,8 +458,16 @@ def _write_cell(
     lines = str(text).split("\n")
     for idx, ln in enumerate(lines):
         p = cell.paragraphs[0] if idx == 0 else cell.add_paragraph()
-        _set_para_rtl(p, align=align, space_before=1, space_after=1, line_spacing=1.15)
-        _add_run(p, ln, font_name=font_name, size_pt=size_pt, bold=bold, color=color, rtl=rtl)
+        line_is_rtl = bool(rtl and _has_rtl(ln))
+        if line_is_rtl:
+            _set_para_rtl(p, align=align, space_before=1, space_after=1, line_spacing=1.15)
+        else:
+            p.alignment = align
+            pf = p.paragraph_format
+            pf.space_before = Pt(1)
+            pf.space_after = Pt(1)
+            pf.line_spacing = 1.15
+        _add_run(p, ln, font_name=font_name, size_pt=size_pt, bold=bold, color=color, rtl=line_is_rtl)
 
 
 def _add_section_heading(doc: Document, title: str, font_name: str, theme: dict) -> None:
