@@ -2654,6 +2654,146 @@ def build_detailed_audit_df(
     return pd.DataFrame(rows)
 
 
+def build_simultaneous_load_matrix(
+    loads_df: pd.DataFrame,
+    heavy_load_names: list,
+    scenario_results: list[dict],
+    pf: float = 0.90,
+    diversity: float = 0.70,
+    phase_share_ratio: float = 0.50,
+    inv_surge_factor: float = 1.5,
+) -> pd.DataFrame:
+    """
+    Build a real-time Simultaneous Building Load vs. Inverter Capacity comparison table
+    across all evaluated scenarios (Scenario A, Scenario B, optional C, and Company Proposal).
+    """
+    if loads_df is None or loads_df.empty or not scenario_results:
+        return pd.DataFrame()
+
+    safe_pf = pf if pf > 0 else 0.90
+    heavy_set = {str(x).strip() for x in (heavy_load_names or [])}
+
+    # Separate active base loads vs heavy/optional loads (ignoring 0-hour unused loads unless explicitly in heavy_set with power > 0)
+    base_rows = []
+    heavy_rows = []
+    for _, r in loads_df.iterrows():
+        name = str(r.get("Appliance", "")).strip()
+        if not name:
+            continue
+        p_kw = (float(r.get("Qty", 1.0)) * float(r.get("Power (W)", 0.0))) / 1000.0
+        hrs = float(r.get("Hours/Day", 0.0))
+        sel = bool(r.get("Select", False))
+        if p_kw <= 0:
+            continue
+        if name in heavy_set:
+            if hrs > 0 or sel:
+                heavy_rows.append((name, p_kw, str(r.get("Load Phase", "1P")), float(r.get("Surge", 1.0))))
+        elif sel:
+            base_rows.append((name, p_kw, str(r.get("Load Phase", "1P")), float(r.get("Surge", 1.0))))
+
+    base_conn_kw = sum(x[1] for x in base_rows)
+    base_div_kw = base_conn_kw * diversity
+
+    # Categorize heavy loads cleanly (ACs/HVAC vs Elevator/Motors vs Other Heavy)
+    ac_heavy = [x for x in heavy_rows if any(k in x[0].lower() for k in ("ac", "split", "chiller", "hvac", "cooler"))]
+    elev_heavy = [x for x in heavy_rows if any(k in x[0].lower() for k in ("elev", "lift"))]
+    other_heavy = [x for x in heavy_rows if x not in ac_heavy and x not in elev_heavy]
+
+    ac_kw_total = sum(x[1] for x in ac_heavy)
+    elev_kw_total = sum(x[1] for x in elev_heavy)
+    other_kw_total = sum(x[1] for x in other_heavy)
+    all_heavy_kw = sum(x[1] for x in heavy_rows)
+
+    # Build realistic progressive simultaneous operating states
+    states = [
+        (
+            "1. Essential / Base Only (Diversified)",
+            base_div_kw,
+            base_conn_kw,
+            max((x[1] * max(0.0, x[3] - 1.0) for x in base_rows), default=0.0),
+        ),
+        (
+            "2. Base Loads at 100% Simultaneous",
+            base_conn_kw,
+            base_conn_kw,
+            max((x[1] * max(0.0, x[3] - 1.0) for x in base_rows), default=0.0),
+        ),
+    ]
+
+    if ac_heavy:
+        # Half of ACs (or 1-2 units) + diversified base
+        if len(ac_heavy) >= 2:
+            partial_ac_kw = sum(x[1] for x in ac_heavy[: max(1, len(ac_heavy) - 1)])
+            states.append((
+                f"3. Diversified Base + {max(1, len(ac_heavy) - 1)}/{len(ac_heavy)} Heavy ACs Active",
+                base_div_kw + partial_ac_kw,
+                base_conn_kw + partial_ac_kw,
+                max((x[1] * max(0.0, x[3] - 1.0) for x in ac_heavy), default=0.0),
+            ))
+        states.append((
+            f"4. Diversified Base + All {len(ac_heavy)} Heavy ACs Simultaneous",
+            base_div_kw + ac_kw_total,
+            base_conn_kw + ac_kw_total,
+            max((x[1] * max(0.0, x[3] - 1.0) for x in ac_heavy), default=0.0),
+        ))
+
+    if other_heavy:
+        states.append((
+            f"5. Base + Heavy ACs + Other Optional ({other_kw_total:.1f} kW)",
+            base_div_kw + ac_kw_total + other_kw_total,
+            base_conn_kw + ac_kw_total + other_kw_total,
+            max((x[1] * max(0.0, x[3] - 1.0) for x in (ac_heavy + other_heavy)), default=0.0),
+        ))
+
+    if elev_heavy or all_heavy_kw > 0:
+        all_surge_delta = max((x[1] * max(0.0, x[3] - 1.0) for x in (base_rows + heavy_rows)), default=0.0)
+        states.append((
+            "6. Full Simultaneous Peak (Base + All Active Heavy Loads)",
+            base_div_kw + all_heavy_kw,
+            base_conn_kw + all_heavy_kw,
+            all_surge_delta,
+        ))
+
+    def _status_for_inv(load_kw: float, surge_delta_kw: float, inv_kw: float) -> str:
+        if inv_kw <= 0:
+            return "-"
+        load_kva = load_kw / safe_pf
+        util_pct = (load_kva / inv_kw) * 100.0
+        peak_surge_kva = (load_kw + surge_delta_kw) / safe_pf
+        surge_cap = inv_kw * inv_surge_factor
+        if load_kva <= inv_kw * 0.85 and peak_surge_kva <= surge_cap:
+            return f"OK ({util_pct:.0f}% — High Margin)"
+        if load_kva <= inv_kw * 1.00:
+            if peak_surge_kva > surge_cap:
+                return f"Tight ({util_pct:.0f}% — Surge Risk)"
+            return f"Managed ({util_pct:.0f}% — Near Limit)"
+        return f"OVERLOAD ({util_pct:.0f}% — Trips)"
+
+    rows = []
+    # Top reference row: Continuous Rating & Per-Phase Asymmetric 50% / Balanced 33% Cap
+    cap_row = {
+        "Operating Condition (Simultaneous Load)": "Inverter Continuous / Per-Phase Cap (33%-50%)",
+        "Real Load (kW / kVA)": "-",
+    }
+    for sr in scenario_results:
+        ikw = float(sr.get("proposed_inv_kw", 0.0))
+        cap_row[sr["name"]] = f"{ikw:g} kW ({ikw/3.0:.1f}-{ikw*phase_share_ratio:.1f} kW/ph)"
+    rows.append(cap_row)
+
+    for label, real_kw, conn_kw, s_delta in states:
+        real_kva = real_kw / safe_pf
+        row = {
+            "Operating Condition (Simultaneous Load)": label,
+            "Real Load (kW / kVA)": f"{real_kw:.1f} kW / {real_kva:.1f} kVA",
+        }
+        for sr in scenario_results:
+            ikw = float(sr.get("proposed_inv_kw", 0.0))
+            row[sr["name"]] = _status_for_inv(real_kw, s_delta, ikw)
+        rows.append(row)
+
+    return pd.DataFrame(rows)
+
+
 def build_excel_report(
     summary_metrics_df: pd.DataFrame,
     loads_df: pd.DataFrame,
@@ -2667,12 +2807,15 @@ def build_excel_report(
     ups_scenario_df: pd.DataFrame | None = None,
     scenario_results: list[dict] | None = None,
     ups_results: list[dict] | None = None,
+    simultaneous_df: pd.DataFrame | None = None,
 ) -> bytes:
     output = BytesIO()
     sheets = {
         "Design Summary": summary_metrics_df,
         "Scenario Comparison": scenario_df,
     }
+    if simultaneous_df is not None and not simultaneous_df.empty:
+        sheets["Simultaneous Load Check"] = simultaneous_df
     if ups_scenario_df is not None and not ups_scenario_df.empty:
         sheets["UPS Scenarios (No PV)"] = ups_scenario_df
     sheets.update({
