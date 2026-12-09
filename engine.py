@@ -1396,6 +1396,223 @@ def detect_default_heavy_loads(
     return heavy
 
 
+def _evaluate_manual_proposal_scenario(
+    scenario_name: str,
+    loads_df: pd.DataFrame,
+    meters_df: pd.DataFrame,
+    base_system_mode: str,
+    manual_inv_kw: float,
+    manual_batt_kwh: float,
+    manual_panels: int,
+    manual_panel_watt: float,
+    panel_spec: dict,
+    inverter_presets: list,
+    psh: float,
+    pr: float,
+    diversity: float,
+    pf: float,
+    inv_eff: float,
+    safety_margin: float,
+    phase_share_ratio: float,
+    inv_surge_factor: float,
+    max_dc_ac_ratio: float,
+    check_all_active_peak: bool,
+    storage_hours: float,
+    cloud_buffer_pct: float,
+    dod: float,
+    batt_eff: float,
+    max_c_rate: float,
+    batt_voltage: float,
+    t_amb_min: float,
+    t_amb_max: float,
+    cell_temp_rise: float,
+    area_factor: float,
+    ac_phase_override: str = "Auto (from Meters)",
+) -> dict:
+    """Evaluate a manually entered Company Proposal alongside automated scenarios A/B/C."""
+    is_no_pv = (base_system_mode == "Backup Only / UPS (No PV)") or (int(manual_panels) <= 0)
+    is_no_batt = (base_system_mode == "On-Grid (No Battery)") or (float(manual_batt_kwh) <= 0.0)
+    off_grid_mode = base_system_mode == "Off-Grid (All Loads)"
+    eff_mode = "Backup Only / UPS (No PV)" if is_no_pv else (
+        "On-Grid (No Battery)" if is_no_batt else (
+            "Off-Grid (All Loads)" if off_grid_mode else "Hybrid (Backup Critical Loads)"
+        )
+    )
+
+    active = loads_df[loads_df["Select"]].copy() if (loads_df is not None and not loads_df.empty) else pd.DataFrame()
+    running_kw = (active["Qty"] * active["Power (W)"]).sum() / 1000.0 if not active.empty else 0.0
+    effective_kw = running_kw * diversity
+    max_surge_delta_kw = (
+        ((active["Power (W)"] * (active["Surge"] - 1.0)).clip(lower=0)).max() / 1000.0
+        if not active.empty
+        else 0.0
+    )
+    peak_surge_kw = effective_kw + max_surge_delta_kw
+    daily_kwh = (active["Qty"] * active["Power (W)"] * active["Hours/Day"]).sum() / 1000.0 if not active.empty else 0.0
+
+    # Compute reference calculated minimum kVA on active loads (for engineering comparison)
+    if ac_phase_override == "3P (400V)":
+        ac_is_3p = True
+    elif ac_phase_override == "1P (230V)":
+        ac_is_3p = False
+    else:
+        ats_3p = not meters_df[(meters_df["Phase"] == "3P") & (meters_df["ATS"])].empty if not meters_df.empty else False
+        any_3p = not meters_df[meters_df["Phase"] == "3P"].empty if not meters_df.empty else False
+        ac_is_3p = ats_3p if eff_mode in ("Hybrid (Backup Critical Loads)", "Backup Only / UPS (No PV)") else any_3p
+
+    _, _, _, max_req_meter_inv_kva = balance_loads(
+        loads_df,
+        meters_df,
+        diversity,
+        pf,
+        phase_share_ratio,
+        0.0,
+        safety_margin,
+        off_grid_mode,
+        inv_surge_factor=inv_surge_factor,
+    )
+    safe_pf = pf if pf > 0 else 1.0
+    motor_loads_df = active[active["Surge"] > 1.5].copy() if not active.empty else pd.DataFrame()
+    max_motor_surge_kw = (
+        (motor_loads_df["Power (W)"] * motor_loads_df["Surge"]).max() / 1000.0
+        if not motor_loads_df.empty
+        else 0.0
+    )
+    installed_panels = 0 if is_no_pv else int(manual_panels)
+    panel_watt = float(manual_panel_watt)
+    installed_pv_kwp = (installed_panels * panel_watt) / 1000.0
+    rec_inv_kva = max(
+        (effective_kw / safe_pf) * safety_margin,
+        (running_kw / safe_pf) if check_all_active_peak else 0.0,
+        (peak_surge_kw / (safe_pf * inv_surge_factor)) * safety_margin,
+        ((max_motor_surge_kw / (safe_pf * inv_surge_factor)) * safety_margin) if max_motor_surge_kw > 0 else 0.0,
+        max_req_meter_inv_kva,
+        (installed_pv_kwp / max_dc_ac_ratio) if (not is_no_pv and installed_pv_kwp > 0 and max_dc_ac_ratio > 0) else 0.0,
+    )
+
+    proposed_inv_kw = max(0.0, float(manual_inv_kw))
+    req_batt_kwh = 0.0 if is_no_batt else max(0.0, float(manual_batt_kwh))
+
+    # Scale panel current proportionally if panel wattage differs from preset
+    base_watt = float(panel_spec.get("watt", 700.0)) or 700.0
+    watt_scale = panel_watt / base_watt if base_watt > 0 else 1.0
+    panel_voc = float(panel_spec.get("voc", 48.3))
+    panel_vmp = float(panel_spec.get("vmp", 40.4))
+    panel_imp = float(panel_spec.get("imp", 17.3)) * watt_scale
+    panel_isc = float(panel_spec.get("isc", 18.3)) * watt_scale
+    beta_voc = float(panel_spec.get("beta_voc", -0.25))
+    beta_vmp = float(panel_spec.get("beta_vmp", -0.30))
+    panel_len = float(panel_spec.get("length_m", 2.384))
+    panel_wid = float(panel_spec.get("width_m", 1.303))
+
+    matched_inv = match_auto_inverter_mppt(proposed_inv_kw, inverter_presets, ac_is_3p=ac_is_3p)
+    v_bounds = calc_string_voltage_bounds(
+        panel_voc,
+        panel_vmp,
+        beta_voc,
+        beta_vmp,
+        t_amb_min,
+        t_amb_max,
+        cell_temp_rise,
+        float(matched_inv["vdc_max"]),
+        float(matched_inv["mppt_vmin"]),
+        float(matched_inv["mppt_vmax"]),
+    )
+
+    feasible = True
+    if not is_no_pv and installed_panels > 0:
+        num_mppts = int(matched_inv["num_mppts"])
+        max_str_per_mppt = int(matched_inv["max_str_per_mppt"])
+        ts, pps, feasible = suggest_stringing(
+            installed_panels,
+            v_bounds["n_min_vmp"],
+            v_bounds["n_max_voc"],
+            num_mppts,
+            max_str_per_mppt,
+            panel_imp,
+            panel_isc,
+            float(matched_inv["imp_max"]),
+            float(matched_inv["isc_max"]),
+        )
+        if ts * pps != installed_panels and ts > 0:
+            max_str = num_mppts * max_str_per_mppt
+            for try_ts in range(1, max_str + 1):
+                lo_p = installed_panels // try_ts
+                hi_p = math.ceil(installed_panels / try_ts)
+                if lo_p >= v_bounds["n_min_vmp"] and hi_p <= v_bounds["n_max_voc"]:
+                    busiest = math.ceil(try_ts / num_mppts)
+                    if (busiest * panel_isc) <= float(matched_inv["isc_max"]):
+                        feasible = True
+                        break
+
+    req_roof_m2 = installed_panels * panel_len * panel_wid * area_factor
+    pv_daily_gen_kwh = 0.0 if is_no_pv else (installed_pv_kwp * psh * pr)
+    dc_ac_ratio = (installed_pv_kwp / proposed_inv_kw) if (not is_no_pv and proposed_inv_kw > 0) else 0.0
+
+    eff_cloud_buf = 0.0 if is_no_pv else cloud_buffer_pct
+    sp = calc_load_energy_split(active, storage_hours, eff_mode, cloud_buffer_pct=eff_cloud_buf)
+
+    b_items = active.copy() if off_grid_mode else (active[active["Critical"]].copy() if not active.empty else pd.DataFrame())
+    backup_peak_kw = ((b_items["Qty"] * b_items["Power (W)"]).sum() / 1000.0) * diversity if not b_items.empty else 0.0
+    denom = dod * batt_eff * inv_eff
+    batt_kwh_energy = sp["backup_required_kwh_raw"] / denom if (not is_no_batt and denom > 0) else 0.0
+    req_dc_discharge_kw = (backup_peak_kw / inv_eff) if inv_eff > 0 else backup_peak_kw
+    batt_kwh_power = (req_dc_discharge_kw / max_c_rate) if (not is_no_batt and max_c_rate > 0) else 0.0
+    req_batt_ah = (req_batt_kwh * 1000.0) / batt_voltage if (not is_no_batt and batt_voltage > 0) else 0.0
+
+    pv_need = sp["total_day_kwh"] + (sp["backed_single_night_kwh"] / batt_eff if (not is_no_batt and batt_eff > 0) else 0.0)
+    pv_balance_delta = 0.0 if is_no_pv else (pv_daily_gen_kwh - pv_need)
+
+    inv_driver = (
+        "Manual Spec (OK >= Min Calc)"
+        if proposed_inv_kw + 1e-9 >= rec_inv_kva
+        else f"Manual Spec (Below Min {rec_inv_kva:.1f} kVA)"
+    )
+    batt_driver = "On-Grid (No Battery)" if is_no_batt else "Manual Spec (Company Proposal)"
+
+    return {
+        "name": scenario_name,
+        "system_mode": f"{eff_mode} (Manual)",
+        "running_kw": running_kw,
+        "effective_kw": effective_kw,
+        "peak_surge_kw": peak_surge_kw,
+        "max_motor_surge_kw": max_motor_surge_kw,
+        "daily_kwh": daily_kwh,
+        "day_kwh": sp["total_day_kwh"],
+        "evening_kwh": sp["backed_evening_kwh"],
+        "late_night_kwh": sp["backed_late_night_kwh"],
+        "cloud_buffer_kwh": sp["cloud_buffer_kwh"],
+        "rec_inv_kva": rec_inv_kva,
+        "proposed_inv_kw": proposed_inv_kw,
+        "inv_driver": inv_driver,
+        "installed_panels": installed_panels,
+        "panel_watt": panel_watt,
+        "installed_pv_kwp": installed_pv_kwp,
+        "dc_ac_ratio": dc_ac_ratio,
+        "pv_daily_gen_kwh": pv_daily_gen_kwh,
+        "req_roof_m2": req_roof_m2,
+        "mppt_feasible": feasible,
+        "batt_kwh_energy": batt_kwh_energy,
+        "batt_kwh_power": batt_kwh_power,
+        "batt_15x": proposed_inv_kw * 1.5,
+        "batt_20x": proposed_inv_kw * 2.0,
+        "req_batt_kwh": req_batt_kwh,
+        "req_batt_ah": req_batt_ah,
+        "batt_voltage": batt_voltage,
+        "batt_driver": batt_driver,
+        "pv_balance_delta": pv_balance_delta,
+        "is_no_pv": is_no_pv,
+        "is_manual": True,
+        "storage_hours": float(storage_hours),
+        "raw_backup_kwh": float(sp["backup_required_kwh_raw"]),
+        "est_grid_charge_h": (
+            (req_batt_kwh * dod / min(proposed_inv_kw * 0.6, req_batt_kwh * 0.4))
+            if (is_no_pv and req_batt_kwh > 0 and proposed_inv_kw > 0 and min(proposed_inv_kw * 0.6, req_batt_kwh * 0.4) > 0)
+            else 0.0
+        ),
+    }
+
+
 def build_scenario_comparison(
     loads_df: pd.DataFrame,
     meters_df: pd.DataFrame,
@@ -1431,18 +1648,19 @@ def build_scenario_comparison(
     area_factor: float,
     ac_phase_override: str = "Auto (from Meters)",
     include_vfd_scenario: bool = False,
+    manual_proposal: dict | None = None,
 ) -> tuple[pd.DataFrame, list[dict], dict]:
     heavy_set = {str(x).strip() for x in (heavy_load_names or [])}
     pv_mode = "Off-Grid (All Loads)" if base_system_mode == "Off-Grid (All Loads)" else "Hybrid (Backup Critical Loads)"
 
-    # Scenario A: Optimized / Essential Backup (heavy loads kept on Grid-Only)
+    # Scenario A: Pure Automated Optimized / Essential Backup (heavy loads kept on Grid-Only)
     df_a = loads_df.copy()
     if heavy_set and not df_a.empty:
         mask_h = df_a["Appliance"].astype(str).str.strip().isin(heavy_set)
         df_a.loc[mask_h, "Select"] = False
         df_a.loc[mask_h, "Critical"] = False
 
-    # Scenario B: Full Load - Direct-On-Line (DOL) starting
+    # Scenario B: Pure Automated Full Load - Direct-On-Line (DOL) starting
     df_b = loads_df.copy()
     if heavy_set and not df_b.empty:
         mask_h = df_b["Appliance"].astype(str).str.strip().isin(heavy_set)
@@ -1495,6 +1713,7 @@ def build_scenario_comparison(
 
     results = [res_a, res_b]
     res_c = None
+    res_m = None
 
     if include_vfd_scenario:
         df_c = df_b.copy()
@@ -1514,22 +1733,83 @@ def build_scenario_comparison(
         )
         results.append(res_c)
 
+    if isinstance(manual_proposal, dict) and float(manual_proposal.get("inv_kw", 0.0)) > 0:
+        m_label = str(manual_proposal.get("label", "Company Proposal: Manual Spec")).strip() or "Company Proposal: Manual Spec"
+        res_m = _evaluate_manual_proposal_scenario(
+            scenario_name=m_label,
+            loads_df=loads_df,
+            meters_df=meters_df,
+            base_system_mode=base_system_mode,
+            manual_inv_kw=float(manual_proposal["inv_kw"]),
+            manual_batt_kwh=float(manual_proposal.get("batt_kwh", 0.0)),
+            manual_panels=int(manual_proposal.get("panels_count", 0)),
+            manual_panel_watt=float(manual_proposal.get("panel_watt", panel_spec.get("watt", 700.0))),
+            panel_spec=panel_spec,
+            inverter_presets=inverter_presets,
+            psh=psh,
+            pr=pr,
+            diversity=diversity,
+            pf=pf,
+            inv_eff=inv_eff,
+            safety_margin=safety_margin,
+            phase_share_ratio=phase_share_ratio,
+            inv_surge_factor=inv_surge_factor,
+            max_dc_ac_ratio=max_dc_ac_ratio,
+            check_all_active_peak=check_all_active_peak,
+            storage_hours=storage_hours,
+            cloud_buffer_pct=cloud_buffer_pct,
+            dod=dod,
+            batt_eff=batt_eff,
+            max_c_rate=max_c_rate,
+            batt_voltage=batt_voltage,
+            t_amb_min=t_amb_min,
+            t_amb_max=t_amb_max,
+            cell_temp_rise=cell_temp_rise,
+            area_factor=area_factor,
+            ac_phase_override=ac_phase_override,
+        )
+        results.append(res_m)
+
     # Prioritized order: key executive sizing KPIs on top
     metric_specs = [
-        ("Proposed Commercial Inverter (kW)", lambda r: f"{r['proposed_inv_kw']:g} kW (Min: {r['rec_inv_kva']:.2f} kVA)"),
-        ("Installed PV Array", lambda r: f"{r['installed_panels']} x {r['panel_watt']:g}W = {r['installed_pv_kwp']:.2f} kWp"),
-        ("Recommended Battery Capacity", lambda r: f"{r['req_batt_kwh']:.1f} kWh ({r['req_batt_ah']:.0f} Ah @ {r['batt_voltage']:g}V)"),
+        (
+            "Proposed Commercial Inverter (kW)",
+            lambda r: (
+                f"{r['proposed_inv_kw']:g} kW (Manual | Min: {r['rec_inv_kva']:.2f} kVA)"
+                if r.get("is_manual")
+                else f"{r['proposed_inv_kw']:g} kW (Min: {r['rec_inv_kva']:.2f} kVA)"
+            ),
+        ),
+        (
+            "Installed PV Array",
+            lambda r: (
+                "None (UPS / Grid Charged)"
+                if r["is_no_pv"]
+                else f"{r['installed_panels']} x {r['panel_watt']:g}W = {r['installed_pv_kwp']:.2f} kWp"
+            ),
+        ),
+        (
+            "Recommended Battery Capacity",
+            lambda r: (
+                "None (On-Grid)"
+                if r["req_batt_kwh"] <= 0
+                else f"{r['req_batt_kwh']:.1f} kWh ({r['req_batt_ah']:.0f} Ah @ {r['batt_voltage']:g}V)"
+            ),
+        ),
         ("Daily Energy Consumption (kWh/d)", lambda r: f"{r['daily_kwh']:.1f} kWh/day"),
-        ("PV Daily Generation & DC/AC", lambda r: f"{r['pv_daily_gen_kwh']:.1f} kWh/d (DC/AC: {r['dc_ac_ratio']:.2f})"),
-        ("Required Roof Area (m2)", lambda r: f"{r['req_roof_m2']:.1f} m2"),
+        (
+            "PV Daily Generation & DC/AC",
+            lambda r: "0 kWh/d (No PV)" if r["is_no_pv"] else f"{r['pv_daily_gen_kwh']:.1f} kWh/d (DC/AC: {r['dc_ac_ratio']:.2f})",
+        ),
+        ("Required Roof Area (m2)", lambda r: "0 m2" if r["is_no_pv"] else f"{r['req_roof_m2']:.1f} m2"),
         ("Connected / Diversified Load (kW)", lambda r: f"{r['running_kw']:.2f} / {r['effective_kw']:.2f} kW"),
         ("System Peak w/ Surge (kW)", lambda r: f"{r['peak_surge_kw']:.2f} kW (Motor Max: {r['max_motor_surge_kw']:.1f} kW)"),
         ("Inverter Governing Criterion", lambda r: r["inv_driver"]),
         ("Battery Governing Criterion", lambda r: r["batt_driver"]),
         ("Battery Energy vs. 1.5x / 2x Inv.", lambda r: f"E={r['batt_kwh_energy']:.1f} | 1.5x={r['batt_15x']:.1f} | 2x={r['batt_20x']:.1f} kWh"),
         ("Day / Evening(18-24) / Late(00-06)", lambda r: f"{r['day_kwh']:.1f} / {r['evening_kwh']:.1f} / {r['late_night_kwh']:.1f} kWh"),
-        ("PV Day + Recharge Balance", lambda r: f"{r['pv_balance_delta']:+.1f} kWh/d"),
-        ("MPPT String Layout Status", lambda r: "Feasible" if r["mppt_feasible"] else "Check MPPT Limits"),
+        ("PV Day + Recharge Balance", lambda r: "N/A (Grid Charged)" if r["is_no_pv"] else f"{r['pv_balance_delta']:+.1f} kWh/d"),
+        ("MPPT String Layout Status", lambda r: "N/A (No PV)" if r["is_no_pv"] else ("Feasible" if r["mppt_feasible"] else "Check MPPT Limits")),
         ("System Architecture", lambda r: r["system_mode"]),
     ]
 
@@ -1550,10 +1830,15 @@ def build_scenario_comparison(
         summary_parts.append(
             f"Full-VFD(C)={res_c['proposed_inv_kw']:g}kW / {res_c['installed_pv_kwp']:.1f}kWp / {res_c['req_batt_kwh']:.1f}kWh"
         )
+    if res_m is not None:
+        summary_parts.append(
+            f"Company(Manual)={res_m['proposed_inv_kw']:g}kW / {res_m['installed_pv_kwp']:.1f}kWp / {res_m['req_batt_kwh']:.1f}kWh"
+        )
 
     meta = {
         "heavy_loads": sorted(heavy_set),
         "include_vfd": bool(include_vfd_scenario),
+        "has_manual_proposal": res_m is not None,
         "inv_saved_a_vs_b_kw": res_b["proposed_inv_kw"] - res_a["proposed_inv_kw"],
         "inv_saved_c_vs_b_kw": (res_b["proposed_inv_kw"] - res_c["proposed_inv_kw"]) if res_c is not None else 0.0,
         "batt_saved_a_vs_b_kwh": res_b["req_batt_kwh"] - res_a["req_batt_kwh"],

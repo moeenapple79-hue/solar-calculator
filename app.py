@@ -324,6 +324,36 @@ _DEFAULT_WIDGET_STATE = {
 }
 
 
+_MANUAL_CANON_KEYS = (
+    ("override", "w_prop_manual_override", "scen_man_override", "t7_man_override"),
+    ("inv_kw", "w_prop_manual_inv_kw", "scen_man_inv_kw", "t7_man_inv_kw"),
+    ("batt_kwh", "w_prop_manual_batt_kwh", "scen_man_batt_kwh", "t7_man_batt_kwh"),
+    ("panels", "w_prop_manual_panels", "scen_man_panels", "t7_man_panels"),
+    ("panel_watt", "w_prop_manual_panel_watt", "scen_man_panel_watt", "t7_man_panel_watt"),
+)
+
+
+def _mirror_manual_from_canon() -> None:
+    for _, k_canon, k_t6, k_t7 in _MANUAL_CANON_KEYS:
+        if k_canon in st.session_state:
+            st.session_state[k_t6] = st.session_state[k_canon]
+            st.session_state[k_t7] = st.session_state[k_canon]
+
+
+def _sync_manual_from_tab6() -> None:
+    for _, k_canon, k_t6, k_t7 in _MANUAL_CANON_KEYS:
+        if k_t6 in st.session_state:
+            st.session_state[k_canon] = st.session_state[k_t6]
+            st.session_state[k_t7] = st.session_state[k_t6]
+
+
+def _sync_manual_from_tab7() -> None:
+    for _, k_canon, k_t6, k_t7 in _MANUAL_CANON_KEYS:
+        if k_t7 in st.session_state:
+            st.session_state[k_canon] = st.session_state[k_t7]
+            st.session_state[k_t6] = st.session_state[k_t7]
+
+
 def _clear_dynamic_widget_keys() -> None:
     prefixes = (
         "batt_v_",
@@ -365,6 +395,7 @@ def _reset_to_new_project(template_key: str = initial_tpl_key) -> None:
     st.session_state["active_project_name"] = ""
     st.session_state["active_project_source"] = "new"
     st.session_state["cloud_project_name_input"] = ""
+    _mirror_manual_from_canon()
     st.session_state["cloud_confirm_overwrite"] = False
     for stale_key in ("docx_bytes", "docx_fp", "excel_bytes", "excel_fp", "report_charts", "report_charts_fp"):
         st.session_state.pop(stale_key, None)
@@ -533,6 +564,7 @@ def _apply_project_payload(payload: dict, project_name: str = "", source: str = 
         st.session_state["cloud_project_name_input"] = suggested_name
         st.session_state["uploader_ver"] = int(st.session_state.get("uploader_ver", 0)) + 1
 
+    _mirror_manual_from_canon()
     st.session_state["cloud_confirm_overwrite"] = False
     # Clear previously generated export files so fresh exports are generated for the loaded project
     for stale_key in ("docx_bytes", "docx_fp", "excel_bytes", "excel_fp", "report_charts", "report_charts_fp"):
@@ -561,6 +593,11 @@ if "pending_load_payload" in st.session_state:
 for _wk, _wv in _DEFAULT_WIDGET_STATE.items():
     if _wk not in st.session_state:
         st.session_state[_wk] = _wv
+for _, _k_canon, _k_t6, _k_t7 in _MANUAL_CANON_KEYS:
+    if _k_t6 not in st.session_state:
+        st.session_state[_k_t6] = st.session_state[_k_canon]
+    if _k_t7 not in st.session_state:
+        st.session_state[_k_t7] = st.session_state[_k_canon]
 
 
 def _on_template_change():
@@ -1458,10 +1495,10 @@ ups_results = []
 ups_meta = {}
 
 with tab_scenarios:
-    st.subheader("Engineering Scenario Comparison (Solar + Optional Soft-Starter/VFD + Independent UPS)")
+    st.subheader("Engineering Scenario Comparison (Auto Scenarios A & B + Company Proposal)")
     st.caption(
-        "Top rows show Inverter, PV, Battery, and Daily Energy first. Select heavy/optional loads below to compare "
-        "Optimized (Grid-Only Heavy) vs. Full Load (DOL), with optional Soft-Starter/VFD and a dedicated UPS-Only matrix."
+        "Scenarios A and B always remain pure engineering calculations. Enable **Company Proposal (Manual)** below "
+        "(or in Tab 7) to add your custom commercial package alongside A and B as the final comparison column."
     )
 
     scen_heavy_key = f"scen_heavy_{selected_tpl}_{st.session_state['loads_editor_ver']}"
@@ -1515,6 +1552,136 @@ with tab_scenarios:
             key="scen_ups_long_hours",
         )
 
+    # First evaluate pure Scenario A / B baseline (untouched!) so manual inputs can seed from Scenario A if currently zero
+    _auto_matrix_preview, _auto_results_preview, _ = build_scenario_comparison(
+        loads_df=loads_clean,
+        meters_df=meters_clean,
+        heavy_load_names=selected_heavy_loads,
+        vfd_surge_cap=scen_vfd_surge,
+        include_ups_scenario=False,
+        ups_outage_hours=scen_ups_long_h,
+        base_system_mode=system_mode,
+        panel_spec=panel_spec_live,
+        inverter_presets=inverter_presets,
+        psh=psh,
+        pr=pr,
+        diversity=diversity,
+        pf=pf,
+        inv_eff=inv_eff,
+        safety_margin=safety_margin,
+        phase_share_ratio=phase_share_ratio,
+        inv_surge_factor=inv_surge_factor,
+        max_dc_ac_ratio=max_dc_ac_ratio,
+        check_all_active_peak=check_all_active_peak,
+        storage_hours=storage_hours,
+        cloud_buffer_pct=cloud_buffer_pct,
+        dod=dod,
+        batt_eff=batt_eff,
+        max_c_rate=max_c_rate,
+        batt_voltage=batt_voltage,
+        batt_sizing_mode=batt_sizing_mode,
+        inv_ratio_mult=inv_ratio_mult,
+        inv_ratio_profile=inv_ratio_profile,
+        t_amb_min=t_amb_min,
+        t_amb_max=t_amb_max,
+        cell_temp_rise=cell_temp_rise,
+        area_factor=area_factor,
+        ac_phase_override=ac_phase_override,
+        include_vfd_scenario=scen_include_vfd,
+        manual_proposal=None,
+    )
+
+    _seed_a = _auto_results_preview[0] if _auto_results_preview else None
+    _seed_inv = round(float(_seed_a["proposed_inv_kw"]), 1) if _seed_a else round(float(proposed_inv_kw), 1)
+    _seed_batt = 0.0 if is_no_batt else (round(float(_seed_a["req_batt_kwh"]), 1) if _seed_a else round(float(req_batt_kwh), 1))
+    _seed_panels = 0 if is_no_pv else (int(_seed_a["installed_panels"]) if _seed_a else int(installed_panels))
+    _seed_pwatt = float(_seed_a["panel_watt"]) if _seed_a else float(panel_watt)
+
+    _seeded = False
+    if float(st.session_state.get("w_prop_manual_inv_kw", 0.0)) <= 0.0 and _seed_inv > 0:
+        st.session_state["w_prop_manual_inv_kw"] = _seed_inv
+        _seeded = True
+    if float(st.session_state.get("w_prop_manual_batt_kwh", 0.0)) <= 0.0 and _seed_batt > 0:
+        st.session_state["w_prop_manual_batt_kwh"] = _seed_batt
+        _seeded = True
+    if int(st.session_state.get("w_prop_manual_panels", 0)) <= 0 and _seed_panels > 0:
+        st.session_state["w_prop_manual_panels"] = _seed_panels
+        _seeded = True
+    if float(st.session_state.get("w_prop_manual_panel_watt", 0.0)) < 100.0:
+        st.session_state["w_prop_manual_panel_watt"] = _seed_pwatt
+        _seeded = True
+    if _seeded:
+        _mirror_manual_from_canon()
+
+    with st.expander("Company Proposal (Manual Scenario — Added as Final Column)", expanded=bool(st.session_state.get("w_prop_manual_override", False))):
+        mp_h1, mp_h2 = st.columns([2.2, 1.0])
+        with mp_h1:
+            st.checkbox(
+                "Add Company Proposal (Manual) as Final Column in Scenarios & Proposal",
+                key="scen_man_override",
+                on_change=_sync_manual_from_tab6,
+            )
+        with mp_h2:
+            if st.button("Copy Baseline from Scenario A", key="btn_copy_a_t6", use_container_width=True):
+                st.session_state["w_prop_manual_inv_kw"] = _seed_inv
+                st.session_state["w_prop_manual_batt_kwh"] = _seed_batt
+                st.session_state["w_prop_manual_panels"] = _seed_panels
+                st.session_state["w_prop_manual_panel_watt"] = _seed_pwatt
+                _mirror_manual_from_canon()
+                st.rerun()
+
+        if st.session_state.get("w_prop_manual_override", False):
+            m6_1, m6_2, m6_3, m6_4 = st.columns(4)
+            with m6_1:
+                st.number_input(
+                    "Company Inverter (kW)",
+                    min_value=1.0,
+                    max_value=500.0,
+                    step=1.0,
+                    key="scen_man_inv_kw",
+                    on_change=_sync_manual_from_tab6,
+                )
+            with m6_2:
+                st.number_input(
+                    "Company Battery (kWh)",
+                    min_value=0.0,
+                    max_value=2000.0,
+                    step=5.0,
+                    disabled=is_no_batt,
+                    key="scen_man_batt_kwh",
+                    on_change=_sync_manual_from_tab6,
+                )
+            with m6_3:
+                st.number_input(
+                    "Company Panel Count (pcs)",
+                    min_value=0,
+                    max_value=500,
+                    step=1,
+                    disabled=is_no_pv,
+                    key="scen_man_panels",
+                    on_change=_sync_manual_from_tab6,
+                )
+            with m6_4:
+                st.number_input(
+                    "Company Panel Wattage (Wp)",
+                    min_value=100.0,
+                    max_value=2000.0,
+                    step=5.0,
+                    disabled=is_no_pv,
+                    key="scen_man_panel_watt",
+                    on_change=_sync_manual_from_tab6,
+                )
+
+    manual_proposal_arg = None
+    if st.session_state.get("w_prop_manual_override", False):
+        manual_proposal_arg = {
+            "label": "Company Proposal: Manual Spec",
+            "inv_kw": float(st.session_state.get("w_prop_manual_inv_kw", _seed_inv)),
+            "batt_kwh": 0.0 if is_no_batt else float(st.session_state.get("w_prop_manual_batt_kwh", _seed_batt)),
+            "panels_count": 0 if is_no_pv else int(st.session_state.get("w_prop_manual_panels", _seed_panels)),
+            "panel_watt": float(st.session_state.get("w_prop_manual_panel_watt", _seed_pwatt)),
+        }
+
     scenario_matrix_df, scenario_results, scenario_meta = build_scenario_comparison(
         loads_df=loads_clean,
         meters_df=meters_clean,
@@ -1550,20 +1717,23 @@ with tab_scenarios:
         area_factor=area_factor,
         ac_phase_override=ac_phase_override,
         include_vfd_scenario=scen_include_vfd,
+        manual_proposal=manual_proposal_arg,
     )
 
-    st.markdown("### 1. Solar + Battery Scenarios (Hybrid / Off-Grid)")
+    st.markdown("### 1. Solar + Battery Scenarios (Auto A & B + Optional Company Proposal)")
     sc_cols = st.columns(len(scenario_results))
     base_a = scenario_results[0]
     for col, res in zip(sc_cols, scenario_results):
         delta_inv = res["proposed_inv_kw"] - base_a["proposed_inv_kw"]
-        inv_delta_txt = (
-            "Baseline"
-            if res["name"] == base_a["name"]
-            else (f"{delta_inv:+g} kW vs. A" if abs(delta_inv) > 1e-6 else "Same Inv. as A")
-        )
+        if res["name"] == base_a["name"]:
+            inv_delta_txt = "Auto Baseline (A)"
+        elif res.get("is_manual"):
+            inv_delta_txt = f"Manual | {delta_inv:+g} kW vs. A" if abs(delta_inv) > 1e-6 else "Manual (Same Inv. as A)"
+        else:
+            inv_delta_txt = f"{delta_inv:+g} kW vs. A" if abs(delta_inv) > 1e-6 else "Same Inv. as A"
+        pv_badge = "UPS" if res.get("is_no_pv") else f"{res['installed_pv_kwp']:.1f} kWp"
         col.metric(
-            res["name"].split(":")[0] + f" - {res['installed_pv_kwp']:.1f} kWp",
+            res["name"].split(":")[0] + f" - {pv_badge}",
             f"{res['proposed_inv_kw']:g} kW Inv / {res['req_batt_kwh']:.1f} kWh",
             inv_delta_txt,
         )
@@ -1659,14 +1829,14 @@ with tab_scenarios:
         st.dataframe(ups_matrix_df, use_container_width=True, hide_index=True)
 
 # -------------------- TAB 7: ON-DEMAND PROPOSAL (DOCX) --------------------
-# Fix proposal default baseline to Scenario A (Optimized / Scenario 1), NOT full-load Tab 1 active table
+# Default baseline stays locked to pure Scenario A (Optimized), while Manual Company Proposal stays synced with Tab 6
 scen_a_base = scenario_results[0] if scenario_results else None
 if scen_a_base is not None and not is_no_pv:
     base_prop_inv_kw = float(scen_a_base["proposed_inv_kw"])
     base_prop_batt_kwh = 0.0 if is_no_batt else float(scen_a_base["req_batt_kwh"])
     base_prop_panels = int(scen_a_base["installed_panels"])
     base_prop_panel_watt = float(scen_a_base["panel_watt"])
-    base_prop_source_label = "Scenario A: Optimized (Scenario 1)"
+    base_prop_source_label = "Scenario A: Optimized (Auto Engineering Baseline)"
 elif is_no_pv and ups_results:
     ups_base = ups_results[0]
     base_prop_inv_kw = float(ups_base["proposed_inv_kw"])
@@ -1684,10 +1854,9 @@ else:
 with tab_proposal:
     st.subheader("Technical Proposal Generator (DOCX)")
     st.caption(
-        "By default, proposal equipment specs are locked to **Scenario A (Optimized — Scenario 1)** "
-        "rather than the full-load scenario. Enable Manual Override below to customize Inverter, Battery, "
-        "Panel Count, or Panel Wattage; MPPT stringing, DC/AC cables, breakers, autonomy, and Excel reports "
-        "will automatically recalculate to match your finalized values."
+        "By default, proposal equipment specs use **Scenario A (Optimized)** without altering Scenario A or B. "
+        "Enabling **Company Proposal (Manual)** below automatically adds it as the final column in Tab 6 "
+        "(Scenario Comparison), updates Tab 8 & Charts, and recalculates all MPPT, cable, and protection tables."
     )
 
     p_col1, p_col2 = st.columns(2)
@@ -1727,82 +1896,78 @@ with tab_proposal:
         prepared_by = st.text_input("Prepared By", key="w_prepared_by")
 
     st.divider()
-    st.markdown("### Proposal Equipment Sizing (Default: Scenario A — Full Downstream Recalculation)")
+    st.markdown("### Proposal Equipment Sizing (Synced with Tab 6 'Company Proposal: Manual Spec')")
 
     ov_head1, ov_head2 = st.columns([2.2, 1.0])
     with ov_head1:
         prop_manual_override = st.checkbox(
-            "Override Proposal Specs Manually (Inverter, Battery, Panel Count & Wattage)",
-            key="w_prop_manual_override",
+            "Use Company Proposal (Manual) — Synced with Tab 6 Comparison Column",
+            key="t7_man_override",
+            on_change=_sync_manual_from_tab7,
         )
     with ov_head2:
-        if st.button("Sync Inputs from Scenario A", use_container_width=True):
+        if st.button("Sync Inputs from Scenario A", key="btn_copy_a_t7", use_container_width=True):
             st.session_state["w_prop_manual_inv_kw"] = round(base_prop_inv_kw, 1)
             st.session_state["w_prop_manual_batt_kwh"] = round(base_prop_batt_kwh, 1)
             st.session_state["w_prop_manual_panels"] = int(base_prop_panels)
             st.session_state["w_prop_manual_panel_watt"] = float(base_prop_panel_watt)
+            _mirror_manual_from_canon()
             st.rerun()
-
-    # Seed manual override values cleanly from Scenario A when currently zero
-    if float(st.session_state.get("w_prop_manual_inv_kw", 0.0)) <= 0.0 and base_prop_inv_kw > 0:
-        st.session_state["w_prop_manual_inv_kw"] = round(base_prop_inv_kw, 1)
-    if float(st.session_state.get("w_prop_manual_batt_kwh", 0.0)) <= 0.0 and base_prop_batt_kwh > 0:
-        st.session_state["w_prop_manual_batt_kwh"] = round(base_prop_batt_kwh, 1)
-    if int(st.session_state.get("w_prop_manual_panels", 0)) <= 0 and base_prop_panels > 0:
-        st.session_state["w_prop_manual_panels"] = int(base_prop_panels)
-    if float(st.session_state.get("w_prop_manual_panel_watt", 0.0)) < 100.0:
-        st.session_state["w_prop_manual_panel_watt"] = float(base_prop_panel_watt)
 
     if prop_manual_override:
         mc1, mc2, mc3, mc4 = st.columns(4)
         with mc1:
             prop_inv_kw_final = float(
                 st.number_input(
-                    "Proposal Inverter (kW)",
+                    "Company Inverter (kW)",
                     min_value=1.0,
                     max_value=500.0,
                     step=1.0,
-                    key="w_prop_manual_inv_kw",
+                    key="t7_man_inv_kw",
+                    on_change=_sync_manual_from_tab7,
                 )
             )
         with mc2:
             prop_batt_kwh_final = float(
                 st.number_input(
-                    "Proposal Battery (kWh)",
+                    "Company Battery (kWh)",
                     min_value=0.0,
                     max_value=2000.0,
                     step=5.0,
                     disabled=is_no_batt,
-                    key="w_prop_manual_batt_kwh",
+                    key="t7_man_batt_kwh",
+                    on_change=_sync_manual_from_tab7,
                 )
             )
         with mc3:
             prop_panels_final = int(
                 st.number_input(
-                    "Proposal Panel Count (pcs)",
+                    "Company Panel Count (pcs)",
                     min_value=0,
                     max_value=500,
                     step=1,
                     disabled=is_no_pv,
-                    key="w_prop_manual_panels",
+                    key="t7_man_panels",
+                    on_change=_sync_manual_from_tab7,
                 )
             )
         with mc4:
             prop_panel_watt_final = float(
                 st.number_input(
-                    "Proposal Panel Wattage (Wp)",
+                    "Company Panel Wattage (Wp)",
                     min_value=100.0,
                     max_value=2000.0,
                     step=5.0,
                     disabled=is_no_pv,
-                    key="w_prop_manual_panel_watt",
+                    key="t7_man_panel_watt",
+                    on_change=_sync_manual_from_tab7,
                 )
             )
         if is_no_pv:
             prop_panels_final = 0
         if is_no_batt:
             prop_batt_kwh_final = 0.0
-        prop_source_caption = "Manual Override Active (All Downstream MPPT, Cables & Protection Recalculated)"
+        prop_source_caption = "Company Proposal (Manual) — Synced with Tab 6 & Full BoS Recalculated"
     else:
         prop_inv_kw_final = base_prop_inv_kw
         prop_batt_kwh_final = base_prop_batt_kwh
