@@ -936,6 +936,8 @@ _DEFAULT_CANON_STATE = {
     "s_gen_range_pct": 6,
     "s_prepared_by": "",
     "s_include_appendix": False,
+    "s_prop_include_scenarios": True,
+    "s_prop_theme": "color_hatched",
     "s_prop_manual_override": False,
     "s_prop_manual_inv_kw": 0.0,
     "s_prop_manual_batt_kwh": 0.0,
@@ -1313,6 +1315,10 @@ def _apply_project_payload(payload: dict, project_name: str = "", source: str = 
         st.session_state["s_gen_range_pct"] = _clamp_int(pr_meta["gen_range_pct"], 0, 25, 6)
     if "include_appendix" in pr_meta:
         st.session_state["s_include_appendix"] = bool(pr_meta["include_appendix"])
+    if "include_scenarios" in pr_meta:
+        st.session_state["s_prop_include_scenarios"] = bool(pr_meta["include_scenarios"])
+    if pr_meta.get("proposal_theme") in ("color_hatched", "color", "bw_hatched"):
+        st.session_state["s_prop_theme"] = str(pr_meta["proposal_theme"])
     if "override_specs" in pr_meta:
         st.session_state["s_prop_manual_override"] = bool(pr_meta["override_specs"])
     if "manual_inv_kw" in pr_meta:
@@ -2844,16 +2850,34 @@ elif active_tab == TAB_SCENARIOS:
         sc_cols = st.columns(len(scenario_results))
         for col, res in zip(sc_cols, scenario_results):
             delta_inv = res["proposed_inv_kw"] - base_a["proposed_inv_kw"]
-            if res["name"] == base_a["name"]:
-                inv_delta_txt = "Auto Baseline (A)"
-            elif res.get("is_manual"):
-                inv_delta_txt = f"Manual | {delta_inv:+g} kW vs. A" if abs(delta_inv) > 1e-6 else "Manual (Same Inv. as A)"
+            raw_head = res["name"].split(":")[0].strip()
+            if lang == "fa":
+                head_map = {
+                    "Scenario A": "سناریو A",
+                    "Scenario B": "سناریو B",
+                    "Scenario C": "سناریو C",
+                    "Company Proposal": "پیشنهاد شرکت ★",
+                }
+                card_head = head_map.get(raw_head, raw_head)
+                if res["name"] == base_a["name"]:
+                    inv_delta_txt = "Baseline (A)"
+                elif res.get("is_manual"):
+                    inv_delta_txt = f"Manual {delta_inv:+g} kW vs A" if abs(delta_inv) > 1e-6 else "Manual (= A)"
+                else:
+                    inv_delta_txt = f"{delta_inv:+g} kW vs A" if abs(delta_inv) > 1e-6 else "= Scenario A"
             else:
-                inv_delta_txt = f"{delta_inv:+g} kW vs. A" if abs(delta_inv) > 1e-6 else "Same Inv. as A"
+                card_head = raw_head
+                if res["name"] == base_a["name"]:
+                    inv_delta_txt = "Auto Baseline (A)"
+                elif res.get("is_manual"):
+                    inv_delta_txt = f"Manual {delta_inv:+g} kW vs A" if abs(delta_inv) > 1e-6 else "Manual (= A)"
+                else:
+                    inv_delta_txt = f"{delta_inv:+g} kW vs A" if abs(delta_inv) > 1e-6 else "Same Inv. as A"
             pv_badge = "UPS" if res.get("is_no_pv") else f"{res['installed_pv_kwp']:.1f} kWp"
+            batt_txt = "No Batt" if res["req_batt_kwh"] <= 0 else f"{res['req_batt_kwh']:.1f} kWh"
             col.metric(
-                res["name"].split(":")[0] + f" - {pv_badge}",
-                f"{res['proposed_inv_kw']:g} kW Inv / {res['req_batt_kwh']:.1f} kWh",
+                f"{card_head} — {pv_badge}",
+                f"{res['proposed_inv_kw']:g} kW | {batt_txt}",
                 inv_delta_txt,
             )
 
@@ -2921,7 +2945,7 @@ elif active_tab == TAB_SCENARIOS:
             )
             col.metric(
                 ures["name"].split(":")[0] + f" ({ures['storage_hours']:g}h)",
-                f"{ures['proposed_inv_kw']:g} kW / {ures['req_batt_kwh']:.1f} kWh",
+                f"{ures['proposed_inv_kw']:g} kW | {ures['req_batt_kwh']:.1f} kWh",
                 delta_txt,
             )
         st.dataframe(localize_dataframe(ups_matrix_df, "ups", lang), use_container_width=True, hide_index=True)
@@ -3103,11 +3127,39 @@ elif active_tab == TAB_PROPOSAL:
             st.caption("Recalculated Protection Devices (Breakers, RCDs & SPDs):")
             st.dataframe(localize_dataframe(prop_pkg["prot_df"], "protection", lang), use_container_width=True, hide_index=True)
 
-    st.checkbox(
-        t("t7_inc_appx", lang),
-        key="ui_include_appendix",
-        on_change=_sync_ui_to_canon,
-        args=("ui_include_appendix", "s_include_appendix"),
+    _seed_ui_from_canon("ui_prop_include_scenarios", "s_prop_include_scenarios", True)
+    t7_opt1, t7_opt2 = st.columns([1.6, 1.4])
+    with t7_opt1:
+        prop_theme_choice = _lang_selectbox(
+            t("t7_theme_lbl", lang),
+            options=["color_hatched", "color", "bw_hatched"],
+            canon_key="s_prop_theme",
+            active_lang=lang,
+            default_val="color_hatched",
+            format_func=lambda x: opt_label(x, lang),
+        )
+    with t7_opt2:
+        st.checkbox(
+            t("t7_inc_scen", lang),
+            key="ui_prop_include_scenarios",
+            on_change=_sync_ui_to_canon,
+            args=("ui_prop_include_scenarios", "s_prop_include_scenarios"),
+        )
+        st.checkbox(
+            t("t7_inc_appx", lang),
+            key="ui_include_appendix",
+            on_change=_sync_ui_to_canon,
+            args=("ui_include_appendix", "s_include_appendix"),
+        )
+
+    sim_load_prop_df = build_simultaneous_load_matrix(
+        loads_df=loads_clean,
+        heavy_load_names=st.session_state["s_scen_heavy_loads"],
+        scenario_results=scenario_results,
+        pf=pf,
+        diversity=diversity,
+        phase_share_ratio=phase_share_ratio,
+        inv_surge_factor=inv_surge_factor,
     )
 
     prop_fp = _fingerprint({
@@ -3131,6 +3183,9 @@ elif active_tab == TAB_PROPOSAL:
         "cable": int(st.session_state["s_included_solar_cable_m"]),
         "excl": st.session_state["s_prop_excluded_fa"],
         "appx": bool(st.session_state["s_include_appendix"]),
+        "inc_scen": bool(st.session_state["s_prop_include_scenarios"]),
+        "theme": prop_theme_choice,
+        "scenarios": scenario_matrix_df.to_dict("records") if not scenario_matrix_df.empty else [],
         "meters": meters_clean.to_dict("records"),
         "mppt": prop_pkg["mppt_df"].to_dict("records") if not prop_pkg["mppt_df"].empty else [],
         "cables": prop_pkg["cable_df"].to_dict("records") if not prop_pkg["cable_df"].empty else [],
@@ -3172,6 +3227,18 @@ elif active_tab == TAB_PROPOSAL:
             prot_df=prop_pkg["prot_df"],
             batt_voltage=batt_voltage,
             batt_ah=prop_batt_ah_final,
+            scenario_results=scenario_results,
+            scenario_matrix_df=scenario_matrix_df,
+            simultaneous_df=sim_load_prop_df,
+            ups_results=ups_results if scen_include_ups else None,
+            heavy_loads=list(st.session_state["s_scen_heavy_loads"]),
+            include_scenarios=bool(st.session_state["s_prop_include_scenarios"]),
+            proposal_theme=prop_theme_choice,
+            inv_surge_factor=inv_surge_factor,
+            phase_share_ratio=phase_share_ratio,
+            dod=dod,
+            batt_eff=batt_eff,
+            inv_eff=inv_eff,
         )
         st.session_state["docx_fp"] = prop_fp
 
@@ -3547,6 +3614,8 @@ current_project_payload = {
         "gen_range_pct": int(st.session_state["s_gen_range_pct"]),
         "prepared_by": str(st.session_state["s_prepared_by"]),
         "include_appendix": bool(st.session_state["s_include_appendix"]),
+        "include_scenarios": bool(st.session_state["s_prop_include_scenarios"]),
+        "proposal_theme": str(st.session_state["s_prop_theme"]),
         "override_specs": bool(st.session_state["s_prop_manual_override"]),
         "manual_inv_kw": float(st.session_state["s_prop_manual_inv_kw"]),
         "manual_batt_kwh": float(st.session_state["s_prop_manual_batt_kwh"]),

@@ -254,6 +254,14 @@ def get_theme_css(lang: str = "en") -> str:
             display: none !important;
         }
     }
+    div[data-testid="stMetricValue"],
+    div[data-testid="stMetricValue"] > div {
+        font-size: clamp(1.1rem, 1.55vw, 1.65rem) !important;
+        line-height: 1.25 !important;
+        white-space: normal !important;
+        overflow: visible !important;
+        text-overflow: clip !important;
+    }
     """
 
     if lang != "fa":
@@ -282,10 +290,35 @@ def get_theme_css(lang: str = "en") -> str:
         direction: rtl !important;
         text-align: right !important;
     }
+    div[data-testid="stMetricLabel"],
+    div[data-testid="stMetricLabel"] > div,
+    div[data-testid="stMetricLabel"] p {
+        direction: rtl !important;
+        unicode-bidi: plaintext !important;
+        white-space: normal !important;
+        overflow: visible !important;
+        text-overflow: clip !important;
+    }
     div[data-testid="stMetricValue"],
-    div[data-testid="stMetricDelta"] {
+    div[data-testid="stMetricValue"] > div,
+    div[data-testid="stMetricValue"] * {
         direction: ltr !important;
         unicode-bidi: isolate !important;
+        font-size: clamp(1.1rem, 1.55vw, 1.6rem) !important;
+        line-height: 1.25 !important;
+        white-space: normal !important;
+        overflow: visible !important;
+        text-overflow: clip !important;
+        justify-content: flex-end !important;
+        text-align: left !important;
+    }
+    div[data-testid="stMetricDelta"],
+    div[data-testid="stMetricDelta"] > div {
+        direction: ltr !important;
+        unicode-bidi: isolate !important;
+        white-space: normal !important;
+        overflow: visible !important;
+        text-overflow: clip !important;
         justify-content: flex-end !important;
     }
     input[type="number"] {
@@ -535,6 +568,8 @@ TEXTS: dict[str, dict[str, str]] = {
     "t7_sync_a": {"en": "Sync Inputs from Scenario A", "fa": "کپی مقادیر از سناریو A"},
     "t7_prev_exp": {"en": "Preview Recalculated Downstream Engineering (MPPT, Cables & Protection for Proposal)", "fa": "پیش‌نمایش مهندسی بازمحاسبه‌شده برای پروپوزال (MPPT، کابل‌ها و حفاظت‌ها)"},
     "t7_inc_appx": {"en": "Include Engineering Appendix", "fa": "افزودن پیوست مهندسی (MPPT، کنتورها و BoS) به فایل Word"},
+    "t7_theme_lbl": {"en": "Proposal Visual & Print Style", "fa": "قالب ظاهری و چاپی پروپوزال (مقایسه‌ای)"},
+    "t7_inc_scen": {"en": "Include Comparative Scenarios & Simultaneous Load Matrix", "fa": "درج جداول مقایسه سناریوها و چک توان لحظه‌ای در پروپوزال"},
     "t7_gen_btn": {"en": "Generate / Refresh Technical Proposal (.docx)", "fa": "تولید / بروزرسانی فایل پروپوزال فنی (.docx)"},
     "t7_dl_btn": {"en": "Download Technical Proposal (.docx)", "fa": "دانلود فایل پروپوزال فنی (.docx)"},
 
@@ -625,6 +660,10 @@ OPTION_LABELS_FA: dict[str, str] = {
     "Common": "مشاعات",
     "Other": "سایر",
     "Auto": "خودکار",
+    # Proposal Visual Themes
+    "color_hatched": "رنگی + هاشور مناسب چاپ سیاه‌وسفید (پیشنهادی)",
+    "color": "رنگی استاندارد (نمایش دیجیتال و چاپ رنگی)",
+    "bw_hatched": "سیاه‌وسفید هاشوری (اقتصادی چاپ لیزری)",
 }
 
 
