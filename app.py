@@ -42,65 +42,32 @@ from engine import (
     recalc_package_downstream,
     suggest_stringing,
 )
+from i18n import (
+    get_theme_css,
+    localize_dataframe,
+    localize_scenario_col,
+    localize_text_snippet,
+    opt_label,
+    t,
+)
 from proposal_docx import build_persian_proposal_docx
 
 st.set_page_config(page_title="Solar PV, Battery & Proposal Generator", layout="wide")
 
-# Theme-aware (Dark & Light Mode) high-contrast stateful pill-tab bar (immune to st.tabs reset bug)
-st.markdown(
-    """
-    <style>
-    div[data-testid="stRadio"] div[role="radiogroup"] {
-        display: flex !important;
-        flex-wrap: wrap !important;
-        gap: 0.4rem !important;
-        background: var(--secondary-background-color, #1E293B) !important;
-        padding: 0.45rem !important;
-        border-radius: 0.65rem !important;
-        border: 1px solid rgba(148, 163, 184, 0.35) !important;
-    }
-    div[data-testid="stRadio"] div[role="radiogroup"] label {
-        background: var(--background-color, #0E1117) !important;
-        border: 1px solid rgba(148, 163, 184, 0.38) !important;
-        border-radius: 0.45rem !important;
-        padding: 0.36rem 0.78rem !important;
-        margin: 0 !important;
-        transition: all 0.12s ease-in-out !important;
-        cursor: pointer !important;
-    }
-    div[data-testid="stRadio"] div[role="radiogroup"] label:hover {
-        border-color: #3B82F6 !important;
-        filter: brightness(1.08);
-    }
-    div[data-testid="stRadio"] div[role="radiogroup"] label p,
-    div[data-testid="stRadio"] div[role="radiogroup"] label span,
-    div[data-testid="stRadio"] div[role="radiogroup"] label div[data-testid="stMarkdownContainer"] {
-        color: var(--text-color, #FAFAFA) !important;
-        font-weight: 500 !important;
-        opacity: 1 !important;
-    }
-    div[data-testid="stRadio"] div[role="radiogroup"] label[data-checked="true"],
-    div[data-testid="stRadio"] div[role="radiogroup"] label:has(input:checked) {
-        background: #2563EB !important;
-        border-color: #60A5FA !important;
-    }
-    div[data-testid="stRadio"] div[role="radiogroup"] label[data-checked="true"] p,
-    div[data-testid="stRadio"] div[role="radiogroup"] label[data-checked="true"] span,
-    div[data-testid="stRadio"] div[role="radiogroup"] label:has(input:checked) p,
-    div[data-testid="stRadio"] div[role="radiogroup"] label:has(input:checked) span,
-    div[data-testid="stRadio"] div[role="radiogroup"] label:has(input:checked) div {
-        color: #FFFFFF !important;
-        font-weight: 700 !important;
-    }
-    @supports selector(:has(*)) {
-        div[data-testid="stRadio"] div[role="radiogroup"] label > div:first-child {
-            display: none !important;
-        }
-    }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
+# Language state & theme-aware RTL/LTR CSS (Dark & Light Mode safe)
+if "ui_lang" not in st.session_state:
+    st.session_state["ui_lang"] = "fa"
+
+with st.sidebar:
+    _lang_choice = st.radio(
+        "زبان / Language",
+        options=["fa", "en"],
+        format_func=lambda x: "فارسی (FA)" if x == "fa" else "English (EN)",
+        horizontal=True,
+        key="ui_lang",
+    )
+lang = st.session_state["ui_lang"]
+st.markdown(get_theme_css(lang), unsafe_allow_html=True)
 
 DEFAULT_TEMPLATE_KEY = "standard_house"
 APPLIANCE_BANK_CLOUD_KEY = "__SYSTEM_APPLIANCE_BANK__"
@@ -1325,12 +1292,12 @@ def _on_template_change() -> None:
 
 
 # -------------------- HEADER --------------------
-st.title("Solar PV, Inverter, Battery & Proposal Generator")
+st.title(t("app_title", lang))
 if st.session_state.get("active_project_source") == "cloud" and st.session_state.get("active_project_name"):
-    st.caption(f"Active Cloud Project: **{st.session_state['active_project_name']}**")
+    st.caption(t("active_cloud_proj", lang, name=st.session_state["active_project_name"]))
 elif st.session_state.get("active_project_source") == "imported":
     st.caption(
-        f"Imported Draft (Not saved to Cloud yet): **{st.session_state.get('cloud_project_name_input', 'Untitled')}**"
+        t("imported_draft_proj", lang, name=st.session_state.get("cloud_project_name_input", "Untitled"))
     )
 if st.session_state.get("cloud_status_notice"):
     _msg = st.session_state.pop("cloud_status_notice")
@@ -1372,17 +1339,15 @@ batt_preset_name = st.session_state["w_batt_preset_name"]
 with st.sidebar:
     cloud_sidebar_box = st.container()
 
-    with st.expander("1. System & Battery", expanded=True):
-        system_mode = st.selectbox("System Architecture", SYSTEM_MODES, key="w_system_mode")
+    with st.expander(t("sb_sys_exp", lang), expanded=True):
+        system_mode = st.selectbox(t("sb_sys_mode", lang), SYSTEM_MODES, format_func=lambda x: opt_label(x, lang), key="w_system_mode")
         is_no_pv = system_mode == "Backup Only / UPS (No PV)"
         is_no_batt = system_mode == "On-Grid (No Battery)"
         off_grid_mode = system_mode == "Off-Grid (All Loads)"
 
         if not is_no_batt:
             duration_label = (
-                "Grid Outage Backup Duration (Hours)"
-                if is_no_pv
-                else "Night / Outage Backup Duration (Hours)"
+                t("sb_dur_ups", lang) if is_no_pv else t("sb_dur_pv", lang)
             )
             dur_key = f"storage_hours_input_{'ups' if is_no_pv else 'pv'}"
             if dur_key not in st.session_state:
@@ -1393,36 +1358,38 @@ with st.sidebar:
                 max_value=72.0,
                 step=1.0,
                 key=dur_key,
-                help="Duration without grid/solar power that the battery must cover.",
+                help=t("sb_dur_help", lang),
             )
 
             if not is_no_pv:
                 cloud_buffer_pct = st.number_input(
-                    "Daytime Cloud / Shade Buffer (%)",
+                    t("sb_cloud_buf", lang),
                     min_value=0.0,
                     max_value=50.0,
                     step=5.0,
                     key="cloud_buffer_pct_input",
-                    help="Extra battery reserve as a percentage of daytime PV-covered load to handle clouds or temporary shading.",
+                    help=t("sb_cloud_buf_help", lang),
                 )
             else:
                 cloud_buffer_pct = 0.0
 
             batt_sizing_mode = st.selectbox(
-                "Battery Sizing Method",
+                t("sb_batt_method", lang),
                 BATT_SIZING_MODES,
+                format_func=lambda x: opt_label(x, lang),
                 key="w_batt_sizing_mode",
                 help="Auto Max picks the largest of Energy, C-Rate, and Inverter Ratio. Direct Package sizes directly by the chosen Inverter Ratio (while showing actual backup hours).",
             )
             inv_ratio_profile = st.selectbox(
-                "Battery-to-Inverter Sizing Rule",
+                t("sb_batt_rule", lang),
                 list(INV_RATIO_PROFILES.keys()),
+                format_func=lambda x: opt_label(x, lang),
                 key="w_inv_ratio_profile",
                 help="Total battery capacity relative to inverter rating: 1x, 1.5x, 2x, or 3x Inverter.",
             )
             inv_ratio_mult = INV_RATIO_PROFILES[inv_ratio_profile]
 
-            batt_preset_name = st.selectbox("Battery Preset", batt_names, key="w_batt_preset_name")
+            batt_preset_name = st.selectbox(t("sb_batt_preset", lang), batt_names, key="w_batt_preset_name")
             b_pre = batt_map[batt_preset_name]
 
             dod = float(b_pre.get("dod", 0.85))
@@ -1432,7 +1399,7 @@ with st.sidebar:
             if batt_v_key not in st.session_state:
                 st.session_state[batt_v_key] = pre_v if pre_v in VOLT_OPTIONS else 51.2
             batt_voltage = st.selectbox(
-                "Nominal Battery Voltage (V)",
+                t("sb_batt_volt", lang),
                 VOLT_OPTIONS,
                 key=batt_v_key,
             )
@@ -1441,7 +1408,7 @@ with st.sidebar:
             if batt_c_key not in st.session_state:
                 st.session_state[batt_c_key] = float(b_pre.get("max_c_rate", 0.5))
             max_c_rate = st.number_input(
-                "Battery Max Continuous C-Rate",
+                t("sb_batt_crate", lang),
                 min_value=0.2,
                 max_value=2.0,
                 step=0.1,
@@ -1449,15 +1416,15 @@ with st.sidebar:
                 help="Continuous discharge C-rate limit (e.g., 0.5C for LV LiFePO4, 0.8C-1.0C for HV LiFePO4).",
             )
             batt_len_m = st.number_input(
-                "Battery Cable Length - One-Way (m)",
+                t("sb_batt_len", lang),
                 min_value=0.5,
                 step=0.5,
                 key="w_batt_len_m",
             )
 
-    with st.expander("2. PV Panel, Site Temp & Roof", expanded=False):
+    with st.expander(t("sb_pv_exp", lang), expanded=False):
         panel_preset_name = st.selectbox(
-            "PV Panel Preset",
+            t("sb_panel_preset", lang),
             panel_names,
             key="w_panel_preset_name",
             disabled=is_no_pv,
@@ -1468,7 +1435,7 @@ with st.sidebar:
         if p_watt_key not in st.session_state:
             st.session_state[p_watt_key] = float(p_pre.get("watt", 580.0))
         panel_watt = st.number_input(
-            "Panel Power (Wp)",
+            t("sb_panel_watt", lang),
             min_value=100.0,
             step=10.0,
             key=p_watt_key,
@@ -1485,7 +1452,7 @@ with st.sidebar:
         if p_len_key not in st.session_state:
             st.session_state[p_len_key] = float(p_pre.get("length_m", 2.278))
         panel_length_m = st.number_input(
-            "Panel Length (m)",
+            t("sb_panel_len", lang),
             min_value=0.5,
             step=0.01,
             format="%.3f",
@@ -1497,7 +1464,7 @@ with st.sidebar:
         if p_wid_key not in st.session_state:
             st.session_state[p_wid_key] = float(p_pre.get("width_m", 1.134))
         panel_width_m = st.number_input(
-            "Panel Width (m)",
+            t("sb_panel_wid", lang),
             min_value=0.5,
             step=0.01,
             format="%.3f",
@@ -1505,11 +1472,11 @@ with st.sidebar:
             disabled=is_no_pv,
         )
 
-        t_amb_min = st.number_input("Min Ambient Temp (C)", min_value=-40.0, max_value=25.0, step=1.0, key="w_t_amb_min", disabled=is_no_pv)
-        t_amb_max = st.number_input("Max Ambient Temp (C)", min_value=15.0, max_value=60.0, step=1.0, key="w_t_amb_max", disabled=is_no_pv)
+        t_amb_min = st.number_input(t("sb_tmin", lang), min_value=-40.0, max_value=25.0, step=1.0, key="w_t_amb_min", disabled=is_no_pv)
+        t_amb_max = st.number_input(t("sb_tmax", lang), min_value=15.0, max_value=60.0, step=1.0, key="w_t_amb_max", disabled=is_no_pv)
 
-    with st.expander("3. Inverter & MPPT Limits", expanded=False):
-        inv_preset_name = st.selectbox("Inverter Preset", inv_names, key="w_inv_preset_name")
+    with st.expander(t("sb_inv_exp", lang), expanded=False):
+        inv_preset_name = st.selectbox(t("sb_inv_preset", lang), inv_names, key="w_inv_preset_name")
         i_pre = inv_map[inv_preset_name]
 
         max_phase_share_pct = float(i_pre.get("phase_share_pct", 50.0))
@@ -1518,7 +1485,7 @@ with st.sidebar:
         if inv_kw_key not in st.session_state:
             st.session_state[inv_kw_key] = float(i_pre.get("rated_kw", 0.0))
         selected_3p_inv_kw = st.number_input(
-            "Fixed Inverter Rating (kW, 0 = Auto)",
+            t("sb_inv_fixed", lang),
             min_value=0.0,
             step=1.0,
             key=inv_kw_key,
@@ -1528,7 +1495,7 @@ with st.sidebar:
         if inv_surge_key not in st.session_state:
             st.session_state[inv_surge_key] = float(i_pre.get("surge_factor", 1.5))
         inv_surge_factor = st.number_input(
-            "Inverter Safe Surge Factor (x Rated)",
+            t("sb_inv_surge", lang),
             min_value=1.1,
             max_value=2.5,
             step=0.1,
@@ -1540,7 +1507,7 @@ with st.sidebar:
         if inv_dcac_key not in st.session_state:
             st.session_state[inv_dcac_key] = float(i_pre.get("max_dc_ac_ratio", 1.25))
         max_dc_ac_ratio = st.number_input(
-            "Max PV DC/AC Ratio",
+            t("sb_inv_dcac", lang),
             min_value=1.00,
             max_value=1.60,
             step=0.05,
@@ -1550,7 +1517,7 @@ with st.sidebar:
         )
 
         check_all_active_peak = st.checkbox(
-            "Enforce Full Connected Load Peak Check",
+            t("sb_inv_full_peak", lang),
             key="w_check_all_active_peak",
             help="Ensures the inverter can handle all selected appliances running simultaneously (running_kw / PF).",
         )
@@ -1563,14 +1530,14 @@ with st.sidebar:
         preset_mppt_imp_max = float(i_pre.get("imp_max", 26.0))
         preset_mppt_isc_max = float(i_pre.get("isc_max", 34.0))
 
-    with st.expander("4. Cabling & Key Factors", expanded=False):
-        dc_len_m = st.number_input("DC String Length - One-Way (m)", min_value=1.0, step=1.0, key="w_dc_len_m", disabled=is_no_pv)
-        ac_len_m = st.number_input("AC Output Length - One-Way (m)", min_value=1.0, step=1.0, key="w_ac_len_m")
-        psh = st.number_input("Peak Sun Hours (PSH)", min_value=2.0, max_value=8.0, step=0.1, key="w_psh", disabled=is_no_pv)
-        diversity = st.number_input("Diversity Factor", min_value=0.30, max_value=1.00, step=0.05, key="w_diversity")
-        pf = st.number_input("Power Factor (cos phi)", min_value=0.75, max_value=1.00, step=0.01, key="w_pf")
-        inv_eff = st.number_input("Inverter Efficiency", min_value=0.80, max_value=0.99, step=0.01, key="w_inv_eff")
-        safety_margin = st.number_input("Design Safety Margin", min_value=1.00, max_value=1.50, step=0.05, key="w_safety_margin")
+    with st.expander(t("sb_cab_exp", lang), expanded=False):
+        dc_len_m = st.number_input(t("sb_dc_len", lang), min_value=1.0, step=1.0, key="w_dc_len_m", disabled=is_no_pv)
+        ac_len_m = st.number_input(t("sb_ac_len", lang), min_value=1.0, step=1.0, key="w_ac_len_m")
+        psh = st.number_input(t("sb_psh", lang), min_value=2.0, max_value=8.0, step=0.1, key="w_psh", disabled=is_no_pv)
+        diversity = st.number_input(t("sb_diversity", lang), min_value=0.30, max_value=1.00, step=0.05, key="w_diversity")
+        pf = st.number_input(t("sb_pf", lang), min_value=0.75, max_value=1.00, step=0.01, key="w_pf")
+        inv_eff = st.number_input(t("sb_inv_eff", lang), min_value=0.80, max_value=0.99, step=0.01, key="w_inv_eff")
+        safety_margin = st.number_input(t("sb_margin", lang), min_value=1.00, max_value=1.50, step=0.05, key="w_safety_margin")
 
 
 # -------------------- KPI PLACEHOLDER + STATEFUL TAB NAVIGATION BAR --------------------
@@ -1579,6 +1546,7 @@ kpi_container = st.container()
 active_tab = st.radio(
     "Navigation",
     options=NAV_TABS,
+    format_func=lambda x: opt_label(x, lang),
     horizontal=True,
     label_visibility="collapsed",
     key="active_nav_tab",
@@ -1594,31 +1562,28 @@ selected_tpl = st.session_state["s_tpl_key"]
 if active_tab == TAB_LOADS:
     _seed_ui_from_canon("ui_tpl_key", "s_tpl_key", initial_tpl_key)
     selected_tpl = st.selectbox(
-        "Building Type",
+        t("t1_bldg_type", lang),
         options=tpl_keys,
         key="ui_tpl_key",
         format_func=lambda k: tpl_labels.get(k, k),
         on_change=_on_template_change,
     )
-    st.caption(
-        "Usage Window separates Daytime (PV), Evening Peak (18-24), Overnight (18-06), and 24h Base loads. "
-        "Backup Max Hours: 0 = automatic from Usage Window; set >0 to explicitly override that load's backup hours."
-    )
+    st.caption(t("t1_caption", lang))
 
     col_loads, col_meters = st.columns([2.0, 1.0])
 
     with col_meters:
-        st.subheader("Meters & ATS Setup")
+        st.subheader(t("t1_meters_hdr", lang))
         edited_meters = st.data_editor(
             st.session_state["meters_base_df"],
             key=f"meters_editor_{st.session_state['meters_editor_ver']}",
             num_rows="dynamic",
             use_container_width=True,
             column_config={
-                "Meter": st.column_config.TextColumn("Meter"),
-                "Phase": st.column_config.SelectboxColumn("Phase", options=["1P", "3P"]),
-                "Amps": st.column_config.NumberColumn("Amps", min_value=10, step=5),
-                "ATS": st.column_config.CheckboxColumn("ATS"),
+                "Meter": st.column_config.TextColumn(localize_scenario_col("Meter", lang)),
+                "Phase": st.column_config.SelectboxColumn(localize_scenario_col("Phase", lang), options=["1P", "3P"]),
+                "Amps": st.column_config.NumberColumn(localize_scenario_col("Amps", lang), min_value=10, step=5),
+                "ATS": st.column_config.CheckboxColumn(localize_scenario_col("ATS", lang)),
             },
         )
 
@@ -1629,39 +1594,40 @@ if active_tab == TAB_LOADS:
     phase_choices = ["Auto", "R", "S", "T", "L"]
 
     with col_loads:
-        st.subheader("Appliances & Pin/Lock Loads")
+        st.subheader(t("t1_loads_hdr", lang))
         edited_loads = st.data_editor(
             st.session_state["loads_base_df"],
             key=f"loads_editor_{st.session_state['loads_editor_ver']}",
             num_rows="dynamic",
             use_container_width=True,
             column_config={
-                "Select": st.column_config.CheckboxColumn("Select"),
-                "Appliance": st.column_config.TextColumn("Appliance"),
-                "Category": st.column_config.TextColumn("Category"),
-                "Load Phase": st.column_config.SelectboxColumn("Phase", options=["1P", "3P"]),
-                "Qty": st.column_config.NumberColumn("Qty", min_value=1, step=1),
-                "Power (W)": st.column_config.NumberColumn("Power (W)", min_value=0, step=50),
-                "Hours/Day": st.column_config.NumberColumn("Hours/Day", min_value=0.0, max_value=24.0, step=0.5),
-                "Usage Window": st.column_config.SelectboxColumn("Usage Window", options=USAGE_WINDOWS),
-                "Backup Max Hours": st.column_config.NumberColumn("Backup Max Hours (0=Auto)", min_value=0.0, max_value=72.0, step=0.5),
-                "Surge": st.column_config.NumberColumn("Surge", min_value=1.0, max_value=6.0, step=0.5),
-                "Critical": st.column_config.CheckboxColumn("Critical (ATS)"),
-                "Pin Meter": st.column_config.SelectboxColumn("Pin Meter", options=meter_choices),
-                "Pin Phase": st.column_config.SelectboxColumn("Pin Phase", options=phase_choices),
+                "Select": st.column_config.CheckboxColumn(localize_scenario_col("Select", lang)),
+                "Appliance": st.column_config.TextColumn(localize_scenario_col("Appliance", lang)),
+                "Category": st.column_config.TextColumn(localize_scenario_col("Category", lang)),
+                "Load Phase": st.column_config.SelectboxColumn(localize_scenario_col("Load Phase", lang), options=["1P", "3P"]),
+                "Qty": st.column_config.NumberColumn(localize_scenario_col("Qty", lang), min_value=1, step=1),
+                "Power (W)": st.column_config.NumberColumn(localize_scenario_col("Power (W)", lang), min_value=0, step=50),
+                "Hours/Day": st.column_config.NumberColumn(localize_scenario_col("Hours/Day", lang), min_value=0.0, max_value=24.0, step=0.5),
+                "Usage Window": st.column_config.SelectboxColumn(localize_scenario_col("Usage Window", lang), options=USAGE_WINDOWS),
+                "Backup Max Hours": st.column_config.NumberColumn(localize_scenario_col("Backup Max Hours", lang), min_value=0.0, max_value=72.0, step=0.5),
+                "Surge": st.column_config.NumberColumn(localize_scenario_col("Surge", lang), min_value=1.0, max_value=6.0, step=0.5),
+                "Critical": st.column_config.CheckboxColumn(localize_scenario_col("Critical", lang)),
+                "Pin Meter": st.column_config.SelectboxColumn(localize_scenario_col("Pin Meter", lang), options=meter_choices),
+                "Pin Phase": st.column_config.SelectboxColumn(localize_scenario_col("Pin Phase", lang), options=phase_choices),
             },
         )
 
-        with st.expander("Quick Add Load (Appliance Bank & Manual Entry)", expanded=False):
+        with st.expander(t("t1_quick_exp", lang), expanded=False):
             bank_items = st.session_state.get("appliance_bank", [])
-            st.markdown(f"**1. Select from Appliance Bank ({len(bank_items)} saved items — auto-collected from uploaded projects)**")
+            st.markdown(t("t1_bank_hdr", lang, n=len(bank_items)))
 
             b_c1, b_c2, b_c3 = st.columns([1.5, 1.3, 1.1])
             with b_c1:
                 _seed_ui_from_canon("ui_bank_sort_mode", "s_bank_sort_mode", APPLIANCE_BANK_SORT_MODES[0])
                 bank_sort_mode = st.selectbox(
-                    "Sort Bank By",
+                    t("t1_bank_sort", lang),
                     options=APPLIANCE_BANK_SORT_MODES,
+                    format_func=lambda x: opt_label(x, lang),
                     key="ui_bank_sort_mode",
                     on_change=_sync_ui_to_canon,
                     args=("ui_bank_sort_mode", "s_bank_sort_mode"),
@@ -1670,8 +1636,9 @@ if active_tab == TAB_LOADS:
             with b_c2:
                 _seed_ui_from_canon("ui_bank_group_filter", "s_bank_group_filter", "All Content Groups")
                 bank_group_filter = st.selectbox(
-                    "Filter Content Group",
+                    t("t1_bank_filter", lang),
                     options=["All Content Groups"] + CONTENT_GROUP_ORDER,
+                    format_func=lambda x: opt_label(x, lang),
                     key="ui_bank_group_filter",
                     on_change=_sync_ui_to_canon,
                     args=("ui_bank_group_filter", "s_bank_group_filter"),
@@ -1680,7 +1647,7 @@ if active_tab == TAB_LOADS:
             with b_c3:
                 st.write("")
                 st.write("")
-                if st.button("Sync Table Loads -> Bank", use_container_width=True, help="Copy all loads in the current table into the reusable bank (keeps existing entries; adds (2), (3) if specs differ)."):
+                if st.button(t("t1_bank_sync", lang), use_container_width=True, help="Copy all loads in the current table into the reusable bank (keeps existing entries; adds (2), (3) if specs differ)."):
                     cur_tbl_recs = _prepare_loads_df(edited_loads).to_dict("records")
                     n_new = _harvest_loads_into_bank(cur_tbl_recs, persist=True)
                     if n_new > 0:
@@ -1700,7 +1667,7 @@ if active_tab == TAB_LOADS:
                 bk1, bk2, bk3 = st.columns([3.0, 0.7, 1.1])
                 with bk1:
                     chosen_idx = st.selectbox(
-                        "Saved Appliances Ribbon (Type to Search)",
+                        t("t1_bank_ribbon", lang),
                         options=list(range(len(sorted_bank))),
                         format_func=lambda idx: bank_labels[idx],
                         key="ui_bank_selected_idx",
@@ -1710,7 +1677,7 @@ if active_tab == TAB_LOADS:
                 with bk3:
                     st.write("")
                     st.write("")
-                    if st.button("Add from Bank", type="primary", use_container_width=True, key="btn_add_from_bank"):
+                    if st.button(t("t1_bank_add_btn", lang), type="primary", use_container_width=True, key="btn_add_from_bank"):
                         picked = dict(sorted_bank[int(chosen_idx)])
                         new_bank_row = {
                             "Select": True,
@@ -1737,10 +1704,10 @@ if active_tab == TAB_LOADS:
                         st.session_state["meters_editor_ver"] += 1
                         st.rerun()
             else:
-                st.caption("No saved appliances match this filter yet. Upload a project JSON or add a custom load below.")
+                st.caption(t("t1_bank_empty", lang))
 
             st.divider()
-            st.markdown("**2. Add Custom New Load Manually**")
+            st.markdown(t("t1_manual_hdr", lang))
             with st.form("quick_add_load_form", clear_on_submit=True):
                 q1, q2, q3, q4 = st.columns([2.0, 1.0, 1.0, 1.0])
                 new_app_name = q1.text_input("Appliance", placeholder="e.g. Elevator 10kW or Split AC")
@@ -1755,8 +1722,8 @@ if active_tab == TAB_LOADS:
                 new_app_surge = q8.number_input("Surge", min_value=1.0, max_value=6.0, value=1.0, step=0.5)
                 new_app_crit = q9.checkbox("Critical", value=True)
 
-                save_to_bank_chk = st.checkbox("Also save this load to the reusable Appliance Bank", value=True)
-                submitted_load = st.form_submit_button("Add Load", use_container_width=True)
+                save_to_bank_chk = st.checkbox(t("t1_save_bank_chk", lang), value=True)
+                submitted_load = st.form_submit_button(t("t1_add_load_btn", lang), use_container_width=True)
                 if submitted_load and new_app_name.strip():
                     new_row = {
                         "Select": True,
@@ -2092,25 +2059,25 @@ if not is_no_batt:
 with kpi_container:
     k1, k2, k3, k4, k5 = st.columns(5)
     k1.metric(
-        "Daily Energy",
+        t("kpi_daily_energy", lang),
         f"{design_daily_kwh:.1f} kWh/d",
-        "UPS (Grid Charged)" if is_no_pv else f"PV Gen: {pv_daily_gen_kwh:.0f} kWh/d",
+        t("kpi_ups_grid_charged", lang) if is_no_pv else t("kpi_pv_gen", lang, val=f"{pv_daily_gen_kwh:.0f}"),
     )
     k2.metric(
-        "Installed PV",
-        "None (UPS)" if is_no_pv else f"{installed_pv_kwp:.2f} kWp",
-        "No Solar Panels" if is_no_pv else f"{installed_panels} x {panel_watt:g}W",
+        t("kpi_installed_pv", lang),
+        t("kpi_none_ups", lang) if is_no_pv else f"{installed_pv_kwp:.2f} kWp",
+        t("kpi_no_solar", lang) if is_no_pv else f"{installed_panels} x {panel_watt:g}W",
     )
-    k3.metric("Proposed Inverter", f"{proposed_inv_kw:g} kW", f"Min: {rec_inv_kva:.1f} kVA")
+    k3.metric(t("kpi_proposed_inv", lang), f"{proposed_inv_kw:g} kW", t("kpi_min_kva", lang, val=f"{rec_inv_kva:.1f}"))
     k4.metric(
-        "Battery Capacity",
-        f"{req_batt_kwh:.2f} kWh" if not is_no_batt else "None",
-        f"{req_batt_ah:.0f} Ah @ {batt_voltage:g}V" if not is_no_batt else "On-Grid",
+        t("kpi_batt_cap", lang),
+        f"{req_batt_kwh:.2f} kWh" if not is_no_batt else t("kpi_none", lang),
+        f"{req_batt_ah:.0f} Ah @ {batt_voltage:g}V" if not is_no_batt else t("kpi_on_grid", lang),
     )
     k5.metric(
-        "Required Roof",
+        t("kpi_req_roof", lang),
         "0 m2" if is_no_pv else f"{req_roof_m2:.1f} m2",
-        "No PV" if is_no_pv else f"Net: {net_area_m2:.1f} m2",
+        t("kpi_no_pv", lang) if is_no_pv else t("kpi_net_area", lang, val=f"{net_area_m2:.1f}"),
     )
 
 
@@ -2362,7 +2329,7 @@ def _compute_proposal_package(scenario_results: list, ups_results: list):
 
 # -------------------- TAB 2: PV, MPPT & ROOF --------------------
 if active_tab == TAB_PV:
-    st.subheader("PV Array & Inverter Overview")
+    st.subheader(t("t2_hdr", lang))
 
     inv_peak_surge_cap_kw = proposed_inv_kw * inv_surge_factor
     st.caption(
@@ -2385,20 +2352,17 @@ if active_tab == TAB_PV:
         )
 
     m1, m2, m3, m4, m5 = st.columns(5)
-    m1.metric("Daily Energy (Design)", f"{design_daily_kwh:.1f} kWh")
-    m2.metric("Performance Ratio (PR)", "N/A (No PV)" if is_no_pv else f"{pr * 100:.1f}%")
-    m3.metric("Required PV Array", "0 kWp (UPS)" if is_no_pv else f"{pv_kwp:.2f} kWp")
-    m4.metric("Connected / Diversified", f"{running_kw:.2f} / {effective_kw:.2f} kW", f"Surge Peak: {peak_surge_kw:.2f} kW")
-    m5.metric("Proposed Commercial Inv.", f"{proposed_inv_kw:g} kW", f"Min calc: {rec_inv_kva:.2f} kVA")
+    m1.metric(t("t2_m_daily", lang), f"{design_daily_kwh:.1f} kWh")
+    m2.metric(t("t2_m_pr", lang), "N/A (No PV)" if is_no_pv else f"{pr * 100:.1f}%")
+    m3.metric(t("t2_m_req_pv", lang), "0 kWp (UPS)" if is_no_pv else f"{pv_kwp:.2f} kWp")
+    m4.metric(t("t2_m_conn_div", lang), f"{running_kw:.2f} / {effective_kw:.2f} kW", f"Surge Peak: {peak_surge_kw:.2f} kW")
+    m5.metric(t("t2_m_inv", lang), f"{proposed_inv_kw:g} kW", f"Min calc: {rec_inv_kva:.2f} kVA")
 
     if is_no_pv:
-        st.info(
-            "Backup Only / UPS (No PV) mode selected: PV array, roof area, and MPPT stringing are skipped. "
-            "The inverter is sized for loads, motor surge, and phase balance, and charges the battery from the grid."
-        )
+        st.info(t("t2_ups_info", lang))
     else:
         st.divider()
-        st.subheader("Panel Count, Roof Area & MPPT Stringing")
+        st.subheader(t("t2_str_hdr", lang))
         _seed_ui_from_canon("ui_pv_auto_mode", "s_pv_auto_mode", True)
         if pv_auto_mode and auto_strings > 0 and auto_p_per_s > 0:
             # Keep manual defaults synced with latest auto layout until user turns Auto OFF
@@ -2417,7 +2381,7 @@ if active_tab == TAB_PV:
         c_mode, c_str, c_pps = st.columns([1.2, 1.0, 1.0])
         with c_mode:
             st.checkbox(
-                "Auto-optimize string layout",
+                t("t2_auto_str", lang),
                 key="ui_pv_auto_mode",
                 on_change=_sync_ui_to_canon,
                 args=("ui_pv_auto_mode", "s_pv_auto_mode"),
@@ -2433,7 +2397,7 @@ if active_tab == TAB_PV:
         else:
             with c_str:
                 st.number_input(
-                    "Total Strings",
+                    t("t2_total_str", lang),
                     min_value=1,
                     max_value=48,
                     step=1,
@@ -2443,7 +2407,7 @@ if active_tab == TAB_PV:
                 )
             with c_pps:
                 st.number_input(
-                    "Panels per String",
+                    t("t2_pps", lang),
                     min_value=1,
                     max_value=40,
                     step=1,
@@ -2460,38 +2424,38 @@ if active_tab == TAB_PV:
             )
 
         p1, p2, p3, p4, p5 = st.columns(5)
-        p1.metric("Panels (Installed / Req)", f"{installed_panels} / {req_panels}")
-        p2.metric("Installed DC Array", f"{installed_pv_kwp:.2f} kWp", f"DC/AC: {dc_ac_ratio:.2f}")
-        p3.metric("Net Panel Area", f"{net_area_m2:.1f} m2")
-        p4.metric("Required Roof Area", f"{req_roof_m2:.1f} m2", f"Factor x{area_factor:.2f}")
-        p5.metric("String Voltage Window", f"{v_bounds['n_min_vmp']}-{v_bounds['n_max_voc']} pcs", f"Voc@{t_amb_min:g}C: {v_bounds['voc_cold']:.1f}V")
+        p1.metric(t("t2_p_inst_req", lang), f"{installed_panels} / {req_panels}")
+        p2.metric(t("t2_p_dc", lang), f"{installed_pv_kwp:.2f} kWp", f"DC/AC: {dc_ac_ratio:.2f}")
+        p3.metric(t("t2_p_net", lang), f"{net_area_m2:.1f} m2")
+        p4.metric(t("t2_p_roof", lang), f"{req_roof_m2:.1f} m2", f"Factor x{area_factor:.2f}")
+        p5.metric(t("t2_p_win", lang), f"{v_bounds['n_min_vmp']}-{v_bounds['n_max_voc']} pcs", f"Voc@{t_amb_min:g}C: {v_bounds['voc_cold']:.1f}V")
 
         if installed_panels > 0 and not mppt_df.empty:
             for err in mppt_criticals:
                 st.error(err)
             for warn in mppt_warnings:
                 st.warning(warn)
-            st.dataframe(mppt_df, use_container_width=True, hide_index=True)
+            st.dataframe(localize_dataframe(mppt_df, "mppt", lang), use_container_width=True, hide_index=True)
 
 
 # -------------------- TAB 3: BATTERY & DAY/NIGHT --------------------
 elif active_tab == TAB_BATT:
-    st.subheader("Total Battery Capacity & Day / Evening / Overnight Balance")
+    st.subheader(t("t3_hdr", lang))
     if is_no_batt:
-        st.info("On-Grid mode selected: no battery bank is required.")
+        st.info(t("t3_ongrid_info", lang))
     else:
         if b_items_empty:
-            st.warning("No active load is assigned for battery backup (check 'Select' and 'Critical').")
+            st.warning(t("t3_no_crit_warn", lang))
 
         b1, b2, b3, b4 = st.columns(4)
         b1.metric(
-            "Battery Energy Need (AC)",
+            t("t3_b1", lang),
             f"{backup_required_kwh_raw:.2f} kWh",
             f"Incl. Cloud Buffer: +{energy_split['cloud_buffer_kwh']:.2f} kWh" if not is_no_pv else f"UPS Outage: {storage_hours:g}h",
         )
-        b2.metric("Total Battery Capacity", f"{req_batt_kwh:.2f} kWh", f"Rule: {batt_sizing_driver}")
-        b3.metric(f"Capacity @ {batt_voltage:g}V", f"{req_batt_ah:.0f} Ah")
-        b4.metric("Usable AC / Max Cont. Power", f"{usable_batt_kwh:.2f} kWh", f"Discharge: {max_batt_cont_kw:.1f} kW")
+        b2.metric(t("t3_b2", lang), f"{req_batt_kwh:.2f} kWh", localize_text_snippet(batt_sizing_driver, lang))
+        b3.metric(t("t3_b3", lang, v=f"{batt_voltage:g}"), f"{req_batt_ah:.0f} Ah")
+        b4.metric(t("t3_b4", lang), f"{usable_batt_kwh:.2f} kWh", f"Discharge: {max_batt_cont_kw:.1f} kW")
 
         st.caption(
             f"Sizing Breakdown -> Energy: **{batt_kwh_energy:.2f} kWh** | "
@@ -2500,24 +2464,24 @@ elif active_tab == TAB_BATT:
         )
 
         st.divider()
-        st.subheader("Time-of-Day Energy Profile & Recharge Balance")
+        st.subheader(t("t3_tod_hdr", lang))
         t1, t2, t3, t4, t5 = st.columns(5)
         t1.metric(
-            "Daytime (PV Direct)" if not is_no_pv else "Grid-Served Portion",
+            t("t3_t1_pv", lang) if not is_no_pv else t("t3_t1_grid", lang),
             f"{energy_split['total_day_kwh']:.2f} kWh",
             f"Backed Day: {energy_split['backed_day_kwh']:.2f} kWh",
         )
-        t2.metric("Evening Peak (18-24)", f"{energy_split['backed_evening_kwh']:.2f} kWh")
-        t3.metric("After Midnight (00-06)", f"{energy_split['backed_late_night_kwh']:.2f} kWh")
+        t2.metric(t("t3_t2", lang), f"{energy_split['backed_evening_kwh']:.2f} kWh")
+        t3.metric(t("t3_t3", lang), f"{energy_split['backed_late_night_kwh']:.2f} kWh")
         if is_no_pv:
             est_grid_charge_kw = min(proposed_inv_kw * 0.6, req_batt_kwh * 0.4) if req_batt_kwh > 0 else 0.0
             est_charge_h = (req_batt_kwh * dod / est_grid_charge_kw) if est_grid_charge_kw > 0 else 0.0
-            t4.metric("Cloud / Shade Buffer", "0.00 kWh", "No PV")
-            t5.metric("Est. Grid Recharge Time", f"~{est_charge_h:.1f} h", f"@ ~{est_grid_charge_kw:.1f} kW")
+            t4.metric(t("t3_t4_nopv", lang), "0.00 kWh", "No PV")
+            t5.metric(t("t3_t5_ups", lang), f"~{est_charge_h:.1f} h", f"@ ~{est_grid_charge_kw:.1f} kW")
         else:
-            t4.metric(f"Cloud Buffer ({cloud_buffer_pct:g}%)", f"{energy_split['cloud_buffer_kwh']:.2f} kWh")
+            t4.metric(t("t3_t4", lang, pct=f"{cloud_buffer_pct:g}"), f"{energy_split['cloud_buffer_kwh']:.2f} kWh")
             t5.metric(
-                "PV Day + Recharge Balance",
+                t("t3_t5_pv", lang),
                 f"{pv_balance_delta_kwh:+.1f} kWh/d",
                 f"Gen {pv_daily_gen_kwh:.1f} vs Need {pv_day_plus_recharge_kwh:.1f}",
             )
@@ -2552,31 +2516,28 @@ elif active_tab == TAB_BATT:
 
 # -------------------- TAB 4: METERS & 3-PHASE --------------------
 elif active_tab == TAB_PHASE:
-    st.subheader("Optimized Meter & 3-Phase Allocation")
+    st.subheader(t("t4_hdr", lang))
     if unassigned:
         st.error("Unassigned / Pin conflict loads: " + " | ".join(unassigned))
-    st.dataframe(summary_df, use_container_width=True, hide_index=True)
-    st.dataframe(phase_df, use_container_width=True, hide_index=True)
+    st.dataframe(localize_dataframe(summary_df, "meter_summary", lang), use_container_width=True, hide_index=True)
+    st.dataframe(localize_dataframe(phase_df, "phase", lang), use_container_width=True, hide_index=True)
 
 
 # -------------------- TAB 5: CABLES & PROTECTION (BoS) --------------------
 elif active_tab == TAB_BOS:
-    st.subheader("DC / AC Cable Sizing & Protection Devices (BoS)")
+    st.subheader(t("t5_hdr", lang))
     for note in bos_notes:
-        st.info(note)
+        st.info(localize_text_snippet(note, lang))
     if not cable_df.empty:
-        st.dataframe(cable_df, use_container_width=True, hide_index=True)
+        st.dataframe(localize_dataframe(cable_df, "cables", lang), use_container_width=True, hide_index=True)
     if not prot_df.empty:
-        st.dataframe(prot_df, use_container_width=True, hide_index=True)
+        st.dataframe(localize_dataframe(prot_df, "protection", lang), use_container_width=True, hide_index=True)
 
 
 # -------------------- TAB 6: SCENARIO COMPARISON --------------------
 elif active_tab == TAB_SCENARIOS:
-    st.subheader("Engineering Scenario Comparison (Auto Scenarios A & B + Company Proposal)")
-    st.caption(
-        "Scenarios A and B always remain pure engineering calculations. Enable **Company Proposal (Manual)** below "
-        "(or in Tab 7) to add your custom commercial package alongside A and B as the final comparison column."
-    )
+    st.subheader(t("t6_hdr", lang))
+    st.caption(t("t6_cap", lang))
 
     _seed_ui_from_canon("ui_scen_heavy_loads", "s_scen_heavy_loads", selected_heavy_loads)
     # Filter ui_scen_heavy_loads in case a load was renamed/deleted on Tab 1
@@ -2590,7 +2551,7 @@ elif active_tab == TAB_SCENARIOS:
     _seed_ui_from_canon("ui_scen_ups_long_hours", "s_scen_ups_long_hours", 6.0)
 
     live_heavy = st.multiselect(
-        "Heavy / Optional Loads (Grid-Only in Optimized A / UPS-1 & UPS-2; Included in Full-Load Scenarios)",
+        t("t6_heavy_lbl", lang),
         options=all_load_names,
         key="ui_scen_heavy_loads",
         on_change=_sync_ui_to_canon,
@@ -2601,7 +2562,7 @@ elif active_tab == TAB_SCENARIOS:
     sc_c1, sc_c2, sc_c3, sc_c4, sc_c5 = st.columns([1.2, 1.0, 1.2, 0.9, 0.9])
     with sc_c1:
         live_vfd = st.checkbox(
-            "Include Soft-Starter / VFD",
+            t("t6_chk_vfd", lang),
             key="ui_scen_include_vfd",
             on_change=_sync_ui_to_canon,
             args=("ui_scen_include_vfd", "s_scen_include_vfd"),
@@ -2610,7 +2571,7 @@ elif active_tab == TAB_SCENARIOS:
         st.session_state["s_scen_include_vfd"] = bool(live_vfd)
     with sc_c2:
         live_vfd_cap = st.number_input(
-            "Soft-Start / VFD Cap (x)",
+            t("t6_vfd_cap", lang),
             min_value=1.1,
             max_value=2.5,
             step=0.1,
@@ -2622,7 +2583,7 @@ elif active_tab == TAB_SCENARIOS:
         st.session_state["s_scen_vfd_surge_cap"] = float(live_vfd_cap)
     with sc_c3:
         live_ups = st.checkbox(
-            "Include UPS-Only Matrix (No PV)",
+            t("t6_chk_ups", lang),
             key="ui_scen_include_ups",
             on_change=_sync_ui_to_canon,
             args=("ui_scen_include_ups", "s_scen_include_ups"),
@@ -2631,7 +2592,7 @@ elif active_tab == TAB_SCENARIOS:
         st.session_state["s_scen_include_ups"] = bool(live_ups)
     with sc_c4:
         live_ups_s = st.number_input(
-            "UPS Short (h)",
+            t("t6_ups_s", lang),
             min_value=1.0,
             max_value=48.0,
             step=1.0,
@@ -2643,7 +2604,7 @@ elif active_tab == TAB_SCENARIOS:
         st.session_state["s_scen_ups_short_hours"] = float(live_ups_s)
     with sc_c5:
         live_ups_l = st.number_input(
-            "UPS Extended (h)",
+            t("t6_ups_l", lang),
             min_value=1.0,
             max_value=72.0,
             step=1.0,
@@ -2662,27 +2623,27 @@ elif active_tab == TAB_SCENARIOS:
 
     copy_a_clicked = False
     with st.expander(
-        "Company Proposal (Manual Scenario — Added as Final Column)",
+        t("t6_man_exp", lang),
         expanded=bool(st.session_state["s_prop_manual_override"]),
     ):
         mp_h1, mp_h2 = st.columns([2.2, 1.0])
         with mp_h1:
             live_man_ov = st.checkbox(
-                "Add Company Proposal (Manual) as Final Column in Scenarios & Proposal",
+                t("t6_man_chk", lang),
                 key="ui_t6_man_override",
                 on_change=_sync_ui_to_canon,
                 args=("ui_t6_man_override", "s_prop_manual_override"),
             )
             st.session_state["s_prop_manual_override"] = bool(live_man_ov)
         with mp_h2:
-            copy_a_clicked = st.button("Copy Baseline from Scenario A", key="btn_copy_a_t6", use_container_width=True)
+            copy_a_clicked = st.button(t("t6_copy_a", lang), key="btn_copy_a_t6", use_container_width=True)
 
         if st.session_state["s_prop_manual_override"]:
             m6_1, m6_2, m6_3, m6_4 = st.columns(4)
             with m6_1:
                 st.session_state["s_prop_manual_inv_kw"] = float(
                     st.number_input(
-                        "Company Inverter (kW)",
+                        t("t6_m_inv", lang),
                         min_value=1.0,
                         max_value=500.0,
                         step=1.0,
@@ -2694,7 +2655,7 @@ elif active_tab == TAB_SCENARIOS:
             with m6_2:
                 st.session_state["s_prop_manual_batt_kwh"] = float(
                     st.number_input(
-                        "Company Battery (kWh)",
+                        t("t6_m_batt", lang),
                         min_value=0.0,
                         max_value=2000.0,
                         step=5.0,
@@ -2707,7 +2668,7 @@ elif active_tab == TAB_SCENARIOS:
             with m6_3:
                 st.session_state["s_prop_manual_panels"] = int(
                     st.number_input(
-                        "Company Panel Count (pcs)",
+                        t("t6_m_panels", lang),
                         min_value=0,
                         max_value=500,
                         step=1,
@@ -2720,7 +2681,7 @@ elif active_tab == TAB_SCENARIOS:
             with m6_4:
                 st.session_state["s_prop_manual_panel_watt"] = float(
                     st.number_input(
-                        "Company Panel Wattage (Wp)",
+                        t("t6_m_pwatt", lang),
                         min_value=100.0,
                         max_value=2000.0,
                         step=5.0,
@@ -2746,12 +2707,8 @@ elif active_tab == TAB_SCENARIOS:
         st.rerun()
 
     if (not pv_auto_mode) and (not is_no_pv) and installed_panels > 0:
-        st.info(
-            f"**Manual PV Roof Limit Active (from Tab 2):** Scenarios A & B are locked to "
-            f"**{total_strings} strings x {panels_per_string} panels = {installed_panels} panels ({installed_pv_kwp:.2f} kWp)** "
-            f"instead of auto-sizing panels. Re-enable *'Auto-optimize string layout'* in Tab 2 to unlock automatic PV panel counts."
-        )
-    st.markdown("### 1. Solar + Battery Scenarios (Auto A & B + Optional Company Proposal)")
+        st.info(t("t6_fixed_pv_banner", lang, ts=total_strings, pps=panels_per_string, n=installed_panels, kwp=installed_pv_kwp))
+    st.markdown(t("t6_sec1", lang))
     if scenario_results:
         sc_cols = st.columns(len(scenario_results))
         for col, res in zip(sc_cols, scenario_results):
@@ -2769,7 +2726,7 @@ elif active_tab == TAB_SCENARIOS:
                 inv_delta_txt,
             )
 
-    st.dataframe(scenario_matrix_df, use_container_width=True, hide_index=True)
+    st.dataframe(localize_dataframe(scenario_matrix_df, "scenario", lang), use_container_width=True, hide_index=True)
 
     sim_load_df = build_simultaneous_load_matrix(
         loads_df=loads_clean,
@@ -2781,12 +2738,9 @@ elif active_tab == TAB_SCENARIOS:
         inv_surge_factor=inv_surge_factor,
     )
     if not sim_load_df.empty:
-        st.markdown("#### Simultaneous Building Load vs. Inverter Capacity Check (During Grid Outage)")
-        st.caption(
-            "Shows how each scenario's inverter handles real-time simultaneous power draws during a blackout "
-            "(including per-phase 3P balanced 33% to asymmetric 50% limits)."
-        )
-        st.dataframe(sim_load_df, use_container_width=True, hide_index=True)
+        st.markdown(t("t6_sim_hdr", lang))
+        st.caption(t("t6_sim_cap", lang))
+        st.dataframe(localize_dataframe(sim_load_df, "simultaneous", lang), use_container_width=True, hide_index=True)
 
     cur_heavy = st.session_state["s_scen_heavy_loads"]
     if not cur_heavy:
@@ -2818,7 +2772,7 @@ elif active_tab == TAB_SCENARIOS:
 
     if st.session_state["s_scen_include_ups"] and ups_results:
         st.divider()
-        st.markdown("### 2. Independent UPS-Only Scenarios (Inverter + Battery, No Solar Panels)")
+        st.markdown(t("t6_sec2", lang))
         st.caption(
             f"Grid-charged backup options with zero PV panels: Economy Essential ({st.session_state['s_scen_ups_short_hours']:g}h), "
             f"Comfort Essential ({st.session_state['s_scen_ups_long_hours']:g}h), and Full-Load ({st.session_state['s_scen_ups_short_hours']:g}h)"
@@ -2839,7 +2793,7 @@ elif active_tab == TAB_SCENARIOS:
                 f"{ures['proposed_inv_kw']:g} kW / {ures['req_batt_kwh']:.1f} kWh",
                 delta_txt,
             )
-        st.dataframe(ups_matrix_df, use_container_width=True, hide_index=True)
+        st.dataframe(localize_dataframe(ups_matrix_df, "ups", lang), use_container_width=True, hide_index=True)
 
 
 # -------------------- TAB 7: ON-DEMAND PROPOSAL (DOCX) --------------------
@@ -2849,12 +2803,8 @@ elif active_tab == TAB_PROPOSAL:
         (prop_inv_kw_final, prop_batt_kwh_final, prop_panels_final, prop_panel_watt_final), \
         prop_source_caption, prop_pkg = _compute_proposal_package(scenario_results, ups_results)
 
-    st.subheader("Technical Proposal Generator (DOCX)")
-    st.caption(
-        "By default, proposal equipment specs use **Scenario A (Optimized)** without altering Scenario A or B. "
-        "Enabling **Company Proposal (Manual)** below automatically adds it as the final column in Tab 6 "
-        "(Scenario Comparison), updates Tab 8 & Charts, and recalculates all MPPT, cable, and protection tables."
-    )
+    st.subheader(t("t7_hdr", lang))
+    st.caption(t("t7_cap", lang))
 
     for _uk, _ck in [
         ("ui_prop_client_name", "s_prop_client_name"),
@@ -2878,20 +2828,20 @@ elif active_tab == TAB_PROPOSAL:
 
     p_col1, p_col2 = st.columns(2)
     with p_col1:
-        st.text_input("Client Name", key="ui_prop_client_name", on_change=_sync_ui_to_canon, args=("ui_prop_client_name", "s_prop_client_name"))
-        st.text_input("Project Title", key="ui_prop_project_title", on_change=_sync_ui_to_canon, args=("ui_prop_project_title", "s_prop_project_title"))
-        st.text_input("Project Location", key="ui_prop_location", on_change=_sync_ui_to_canon, args=("ui_prop_location", "s_prop_location"))
+        st.text_input(t("t7_client", lang), key="ui_prop_client_name", on_change=_sync_ui_to_canon, args=("ui_prop_client_name", "s_prop_client_name"))
+        st.text_input(t("t7_title", lang), key="ui_prop_project_title", on_change=_sync_ui_to_canon, args=("ui_prop_project_title", "s_prop_project_title"))
+        st.text_input(t("t7_loc", lang), key="ui_prop_location", on_change=_sync_ui_to_canon, args=("ui_prop_location", "s_prop_location"))
     with p_col2:
-        st.text_input("Contact Person", key="ui_prop_contact", on_change=_sync_ui_to_canon, args=("ui_prop_contact", "s_prop_contact"))
-        st.text_input("Proposal Number", key="ui_prop_number", on_change=_sync_ui_to_canon, args=("ui_prop_number", "s_prop_number"))
-        st.text_input("Proposal Date", key="ui_prop_date", on_change=_sync_ui_to_canon, args=("ui_prop_date", "s_prop_date"))
+        st.text_input(t("t7_contact", lang), key="ui_prop_contact", on_change=_sync_ui_to_canon, args=("ui_prop_contact", "s_prop_contact"))
+        st.text_input(t("t7_num", lang), key="ui_prop_number", on_change=_sync_ui_to_canon, args=("ui_prop_number", "s_prop_number"))
+        st.text_input(t("t7_date", lang), key="ui_prop_date", on_change=_sync_ui_to_canon, args=("ui_prop_date", "s_prop_date"))
 
     o_col1, o_col2, o_col3, o_col4 = st.columns([1.5, 1.0, 1.0, 1.0])
     with o_col1:
-        st.text_input("Excluded Loads", key="ui_prop_excluded_fa", on_change=_sync_ui_to_canon, args=("ui_prop_excluded_fa", "s_prop_excluded_fa"))
+        st.text_input(t("t7_excl", lang), key="ui_prop_excluded_fa", on_change=_sync_ui_to_canon, args=("ui_prop_excluded_fa", "s_prop_excluded_fa"))
     with o_col2:
         st.number_input(
-            "Included Solar Cable (m)",
+            t("t7_cable", lang),
             min_value=0,
             max_value=500,
             step=10,
@@ -2902,7 +2852,7 @@ elif active_tab == TAB_PROPOSAL:
         )
     with o_col3:
         st.number_input(
-            "Daily Gen Variance (+/- %)",
+            t("t7_var", lang),
             min_value=0,
             max_value=25,
             step=1,
@@ -2912,21 +2862,21 @@ elif active_tab == TAB_PROPOSAL:
             args=("ui_gen_range_pct", "s_gen_range_pct"),
         )
     with o_col4:
-        st.text_input("Prepared By", key="ui_prepared_by", on_change=_sync_ui_to_canon, args=("ui_prepared_by", "s_prepared_by"))
+        st.text_input(t("t7_prep", lang), key="ui_prepared_by", on_change=_sync_ui_to_canon, args=("ui_prepared_by", "s_prepared_by"))
 
     st.divider()
-    st.markdown("### Proposal Equipment Sizing (Synced with Tab 6 'Company Proposal: Manual Spec')")
+    st.markdown(t("t7_eq_hdr", lang))
 
     ov_head1, ov_head2 = st.columns([2.2, 1.0])
     with ov_head1:
         st.checkbox(
-            "Use Company Proposal (Manual) — Synced with Tab 6 Comparison Column",
+            t("t7_man_chk", lang),
             key="ui_t7_man_override",
             on_change=_sync_ui_to_canon,
             args=("ui_t7_man_override", "s_prop_manual_override"),
         )
     with ov_head2:
-        if st.button("Sync Inputs from Scenario A", key="btn_copy_a_t7", use_container_width=True):
+        if st.button(t("t7_sync_a", lang), key="btn_copy_a_t7", use_container_width=True):
             st.session_state["s_prop_manual_inv_kw"] = round(base_prop_inv_kw, 1)
             st.session_state["s_prop_manual_batt_kwh"] = round(base_prop_batt_kwh, 1)
             st.session_state["s_prop_manual_panels"] = int(base_prop_panels)
@@ -2940,7 +2890,7 @@ elif active_tab == TAB_PROPOSAL:
         mc1, mc2, mc3, mc4 = st.columns(4)
         with mc1:
             st.number_input(
-                "Company Inverter (kW)",
+                t("t6_m_inv", lang),
                 min_value=1.0,
                 max_value=500.0,
                 step=1.0,
@@ -2950,7 +2900,7 @@ elif active_tab == TAB_PROPOSAL:
             )
         with mc2:
             st.number_input(
-                "Company Battery (kWh)",
+                t("t6_m_batt", lang),
                 min_value=0.0,
                 max_value=2000.0,
                 step=5.0,
@@ -2961,7 +2911,7 @@ elif active_tab == TAB_PROPOSAL:
             )
         with mc3:
             st.number_input(
-                "Company Panel Count (pcs)",
+                t("t6_m_panels", lang),
                 min_value=0,
                 max_value=500,
                 step=1,
@@ -2972,7 +2922,7 @@ elif active_tab == TAB_PROPOSAL:
             )
         with mc4:
             st.number_input(
-                "Company Panel Wattage (Wp)",
+                t("t6_m_pwatt", lang),
                 min_value=100.0,
                 max_value=2000.0,
                 step=5.0,
@@ -3011,19 +2961,19 @@ elif active_tab == TAB_PROPOSAL:
     for _warn in prop_pkg["mppt_warnings"]:
         st.warning(f"Proposal MPPT Check: {_warn}")
 
-    with st.expander("Preview Recalculated Downstream Engineering (MPPT, Cables & Protection for Proposal)", expanded=False):
+    with st.expander(t("t7_prev_exp", lang), expanded=False):
         if not prop_pkg["mppt_df"].empty:
             st.caption("Recalculated MPPT Stringing:")
-            st.dataframe(prop_pkg["mppt_df"], use_container_width=True, hide_index=True)
+            st.dataframe(localize_dataframe(prop_pkg["mppt_df"], "mppt", lang), use_container_width=True, hide_index=True)
         if not prop_pkg["cable_df"].empty:
             st.caption("Recalculated Cables (DC, Battery & AC Feeder):")
-            st.dataframe(prop_pkg["cable_df"], use_container_width=True, hide_index=True)
+            st.dataframe(localize_dataframe(prop_pkg["cable_df"], "cables", lang), use_container_width=True, hide_index=True)
         if not prop_pkg["prot_df"].empty:
             st.caption("Recalculated Protection Devices (Breakers, RCDs & SPDs):")
-            st.dataframe(prop_pkg["prot_df"], use_container_width=True, hide_index=True)
+            st.dataframe(localize_dataframe(prop_pkg["prot_df"], "protection", lang), use_container_width=True, hide_index=True)
 
     st.checkbox(
-        "Include Engineering Appendix",
+        t("t7_inc_appx", lang),
         key="ui_include_appendix",
         on_change=_sync_ui_to_canon,
         args=("ui_include_appendix", "s_include_appendix"),
@@ -3055,7 +3005,7 @@ elif active_tab == TAB_PROPOSAL:
         "cables": prop_pkg["cable_df"].to_dict("records") if not prop_pkg["cable_df"].empty else [],
     })
 
-    if st.button("Generate / Refresh Technical Proposal (.docx)", type="primary", use_container_width=True):
+    if st.button(t("t7_gen_btn", lang), type="primary", use_container_width=True):
         st.session_state["docx_bytes"] = build_persian_proposal_docx(
             proposal_title="",
             proposal_subtitle_en=FIXED_PROPOSAL_SUBTITLE_EN,
@@ -3098,7 +3048,7 @@ elif active_tab == TAB_PROPOSAL:
         if st.session_state.get("docx_fp") != prop_fp:
             st.info("Inputs changed since last generation. Click 'Generate / Refresh Technical Proposal' to update the file.")
         st.download_button(
-            label="Download Technical Proposal (.docx)",
+            label=t("t7_dl_btn", lang),
             data=st.session_state["docx_bytes"],
             file_name="Technical_Solar_Proposal_RAIMAX.docx",
             mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -3113,18 +3063,14 @@ elif active_tab == TAB_REPORT:
         scenario_results, ups_results
     )
 
-    st.subheader("Engineering Audit Trail: Full Formulas, Step-by-Step Sizing & Visual Charts")
-    st.caption(
-        "Transparent step-by-step derivation of all engineering formulas (PR, Load Peaks, 6 Inverter Criteria, "
-        "String Voltages, Battery Energy/C-Rate/Autonomy, and BoS) exported with native & high-res charts to Excel."
-    )
+    st.subheader(t("t8_hdr", lang))
+    st.caption(t("t8_cap", lang))
 
     sync_report_with_override = False
     if st.session_state["s_prop_manual_override"]:
         _seed_ui_from_canon("ui_sync_report_override", "s_sync_report_override", True)
         st.checkbox(
-            "Sync Technical Report, BoS, Charts & Excel with Finalized Manual Proposal Specs "
-            f"({prop_inv_kw_final:g} kW Inv / {prop_batt_kwh_final:.1f} kWh Batt / {prop_panels_final} x {prop_panel_watt_final:g}W)",
+            t("t8_sync_chk", lang, inv=prop_inv_kw_final, batt=prop_batt_kwh_final, panels=prop_panels_final, pw=prop_panel_watt_final),
             key="ui_sync_report_override",
             on_change=_sync_ui_to_canon,
             args=("ui_sync_report_override", "s_sync_report_override"),
@@ -3271,12 +3217,12 @@ elif active_tab == TAB_REPORT:
         scen_vfd_surge=scen_vfd_surge,
         ups_meta=ups_meta if (scen_include_ups and ups_meta) else None,
     )
-    st.dataframe(summary_metrics_df, use_container_width=True, hide_index=True)
+    st.dataframe(localize_dataframe(summary_metrics_df, "audit", lang), use_container_width=True, hide_index=True)
 
     st.divider()
-    st.subheader("Scenario Comparison Report (Solar + Battery)")
+    st.subheader(t("t8_sc_hdr", lang))
     st.caption("Included as a dedicated 'Scenario Comparison' worksheet in the exported Excel audit report.")
-    st.dataframe(scenario_matrix_df, use_container_width=True, hide_index=True)
+    st.dataframe(localize_dataframe(scenario_matrix_df, "scenario", lang), use_container_width=True, hide_index=True)
 
     sim_load_report_df = build_simultaneous_load_matrix(
         loads_df=loads_clean,
@@ -3288,16 +3234,17 @@ elif active_tab == TAB_REPORT:
         inv_surge_factor=inv_surge_factor,
     )
     if not sim_load_report_df.empty:
-        st.caption("Simultaneous Load vs. Inverter Check (exported as 'Simultaneous Load Check' worksheet):")
-        st.dataframe(sim_load_report_df, use_container_width=True, hide_index=True)
+        st.caption(t("t8_sim_cap", lang))
+        st.dataframe(localize_dataframe(sim_load_report_df, "simultaneous", lang), use_container_width=True, hide_index=True)
 
     if scen_include_ups and not ups_matrix_df.empty:
         st.divider()
-        st.subheader("UPS-Only Scenarios Report (Inverter + Battery, No PV)")
+        st.subheader(t("t8_ups_hdr", lang))
         st.caption("Included as a dedicated 'UPS Scenarios (No PV)' worksheet in the exported Excel audit report.")
-        st.dataframe(ups_matrix_df, use_container_width=True, hide_index=True)
+        st.dataframe(localize_dataframe(ups_matrix_df, "ups", lang), use_container_width=True, hide_index=True)
 
     excel_fp = _fingerprint({
+        "lang": lang,
         "summary": summary_metrics_df.to_dict("records"),
         "scenarios": scenario_matrix_df.to_dict("records"),
         "ups_scenarios": ups_matrix_df.to_dict("records") if not ups_matrix_df.empty else [],
@@ -3309,8 +3256,13 @@ elif active_tab == TAB_REPORT:
     def _build_all_report_charts() -> dict:
         if not MATPLOTLIB_AVAILABLE:
             return {}
+        c1_t = "۱. شبیه‌سازی ۲۴ ساعته خورشیدی، بار و باتری" if lang == "fa" else "1. 24-Hour Modeled PV, Load & Battery Flow"
+        c2_t = "۲. توزیع بار و تعادل فازهای کنتورها" if lang == "fa" else "2. Meter & 3-Phase Load Allocation"
+        c3_t = "۳. مقایسه سناریوهای خورشیدی + باتری" if lang == "fa" else "3. Solar + Battery Scenario Comparison"
+        c4_t = "۴. سهم مصرف انرژی روزانه" if lang == "fa" else "4. Daily Energy Share Breakdown"
+        c5_t = "۵. مقایسه سناریوهای UPS (بدون پنل)" if lang == "fa" else "5. UPS-Only Scenarios Comparison (No PV)"
         out_charts = {
-            "1. 24-Hour Modeled PV, Load & Battery Flow": build_24h_energy_flow_chart(
+            c1_t: build_24h_energy_flow_chart(
                 active_df=active,
                 pv_daily_gen_kwh=rep_pv_gen,
                 req_batt_kwh=rep_batt_kwh,
@@ -3318,38 +3270,40 @@ elif active_tab == TAB_REPORT:
                 batt_eff=batt_eff,
                 inv_eff=inv_eff,
                 system_mode=system_mode,
+                lang=lang,
             ),
-            "2. Meter & 3-Phase Load Allocation": build_phase_balance_chart(
+            c2_t: build_phase_balance_chart(
                 phase_df=rep_phase_df,
                 pf=pf,
                 proposed_inv_kw=rep_inv_kw,
                 phase_share_ratio=phase_share_ratio,
+                lang=lang,
             ),
-            "3. Solar + Battery Scenario Comparison": build_scenario_comparison_chart(
+            c3_t: build_scenario_comparison_chart(
                 scenario_results=scenario_results,
+                lang=lang,
             ),
-            "4. Daily Energy Share Breakdown": build_energy_share_donut_chart(
+            c4_t: build_energy_share_donut_chart(
                 active_df=active,
                 energy_split=rep_energy_split,
+                lang=lang,
             ),
         }
         if scen_include_ups and ups_results:
-            out_charts["5. UPS-Only Scenarios Comparison (No PV)"] = build_ups_scenario_chart(
+            out_charts[c5_t] = build_ups_scenario_chart(
                 ups_results=ups_results,
+                lang=lang,
             )
         return out_charts
 
     st.divider()
-    st.subheader("Visual Engineering Charts (Technical Report & Excel Export)")
-    st.caption(
-        "Generated on demand to keep load-table editing instant, and embedded into the 'Visual Charts' worksheet "
-        "(alongside native editable Excel charts) whenever you export the Excel report."
-    )
+    st.subheader(t("t8_ch_hdr", lang))
+    st.caption(t("t8_ch_cap", lang))
 
     if not MATPLOTLIB_AVAILABLE:
         st.warning("PNG chart rendering requires 'matplotlib' and 'pillow' in requirements.txt. Native Excel charts will still be exported.")
     else:
-        if st.button("Generate / Refresh Visual Engineering Charts", use_container_width=True):
+        if st.button(t("t8_ch_btn", lang), use_container_width=True):
             st.session_state["report_charts"] = _build_all_report_charts()
             st.session_state["report_charts_fp"] = excel_fp
 
@@ -3365,7 +3319,7 @@ elif active_tab == TAB_REPORT:
                         st.image(c_png, caption=c_title, use_container_width=True)
 
     st.divider()
-    if st.button("Generate / Refresh Engineering Audit Report (.xlsx)", type="primary", use_container_width=True):
+    if st.button(t("t8_xl_btn", lang), type="primary", use_container_width=True):
         if MATPLOTLIB_AVAILABLE:
             if st.session_state.get("report_charts_fp") != excel_fp or "report_charts" not in st.session_state:
                 st.session_state["report_charts"] = _build_all_report_charts()
@@ -3388,6 +3342,7 @@ elif active_tab == TAB_REPORT:
             scenario_results=scenario_results,
             ups_results=ups_results if (scen_include_ups and ups_results) else None,
             simultaneous_df=sim_load_report_df if not sim_load_report_df.empty else None,
+            lang=lang,
         )
         st.session_state["excel_fp"] = excel_fp
 
@@ -3395,7 +3350,7 @@ elif active_tab == TAB_REPORT:
         if st.session_state.get("excel_fp") != excel_fp:
             st.info("Inputs changed since last export. Click 'Generate / Refresh Engineering Audit Report' to update the file.")
         st.download_button(
-            label="Download Full Engineering Audit Report (.xlsx)",
+            label=t("t8_xl_dl", lang),
             data=st.session_state["excel_bytes"],
             file_name="solar_engineering_audit_report.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -3477,17 +3432,17 @@ live_project_summary = (
 )
 
 with cloud_sidebar_box:
-    with st.expander("0. Cloud Projects (Database)", expanded=False):
+    with st.expander(t("sb_cloud_exp", lang), expanded=False):
         cloud_ready = is_cloud_configured()
         if "cloud_project_name_input" not in st.session_state:
             st.session_state["cloud_project_name_input"] = st.session_state.get("active_project_name", "")
 
-        if st.button("New Project (Reset Workspace)", use_container_width=True):
+        if st.button(t("btn_new_proj", lang), use_container_width=True):
             st.session_state["pending_new_project"] = True
             st.rerun()
 
         proj_name_in = st.text_input(
-            "Project Name",
+            t("lbl_proj_name", lang),
             placeholder="e.g. Darbandi_NorthTehran_4Unit",
             key="cloud_project_name_input",
         )
@@ -3521,14 +3476,14 @@ with cloud_sidebar_box:
                     f"Project '{clean_target}' already exists in Cloud. Rename it to save separately, or confirm overwrite below."
                 )
                 confirm_overwrite = st.checkbox(
-                    "Overwrite existing cloud project",
+                    t("chk_overwrite", lang),
                     value=False,
                     key="cloud_confirm_overwrite",
                 )
 
             c_save, c_ref = st.columns([1.6, 1.0])
             if c_save.button(
-                "Save to Cloud",
+                t("btn_save_cloud", lang),
                 type="primary",
                 disabled=(name_collision and not confirm_overwrite),
                 use_container_width=True,
@@ -3553,7 +3508,7 @@ with cloud_sidebar_box:
                     except Exception as exc:
                         st.error(f"Save failed: {exc}")
 
-            if c_ref.button("Refresh", use_container_width=True):
+            if c_ref.button(t("btn_refresh", lang), use_container_width=True):
                 try:
                     st.session_state["cloud_projects_cache"] = _list_user_cloud_projects()
                     st.session_state["cloud_last_error"] = ""
@@ -3567,7 +3522,7 @@ with cloud_sidebar_box:
             if saved_rows:
                 row_map = {r["project_name"]: r for r in saved_rows if r.get("project_name")}
                 chosen_proj = st.selectbox(
-                    "Saved Cloud Projects",
+                    t("lbl_saved_cloud", lang),
                     options=list(row_map.keys()),
                     format_func=lambda n: f"{n} ({row_map[n].get('summary', '')})" if row_map[n].get("summary") else n,
                     key="cloud_selected_project",
@@ -3578,7 +3533,7 @@ with cloud_sidebar_box:
                     st.caption(f"Updated (UTC): {upd_str}")
 
                 c_load, c_del = st.columns(2)
-                if c_load.button("Load Project", use_container_width=True):
+                if c_load.button(t("btn_load_proj", lang), use_container_width=True):
                     try:
                         rec = load_project(chosen_proj)
                         if rec and isinstance(rec.get("payload"), dict):
@@ -3591,8 +3546,8 @@ with cloud_sidebar_box:
                     except Exception as exc:
                         st.error(f"Load failed: {exc}")
 
-                confirm_del = st.checkbox("Confirm delete", value=False, key="cloud_confirm_del")
-                if c_del.button("Delete", disabled=not confirm_del, use_container_width=True):
+                confirm_del = st.checkbox(t("chk_confirm_del", lang), value=False, key="cloud_confirm_del")
+                if c_del.button(t("btn_delete", lang), disabled=not confirm_del, use_container_width=True):
                     try:
                         delete_project(chosen_proj)
                         st.session_state["cloud_projects_cache"] = _list_user_cloud_projects()
@@ -3609,7 +3564,7 @@ with cloud_sidebar_box:
             st.info(
                 "Cloud DB not configured yet. Add SUPABASE_URL and SUPABASE_KEY in Streamlit Cloud Settings -> Secrets."
             )
-            if st.button("Test Cloud Config", use_container_width=True):
+            if st.button(t("btn_test_cloud", lang), use_container_width=True):
                 ok, msg = test_connection()
                 if ok:
                     st.success(msg)
@@ -3617,22 +3572,22 @@ with cloud_sidebar_box:
                     st.warning(msg)
 
         st.divider()
-        st.caption("Local JSON Backup (Offline / Archive)")
+        st.caption(t("lbl_local_json", lang))
         safe_file_stem = (proj_name_in.strip() or "solar_project").replace(" ", "_")
         st.download_button(
-            label="Export Project (.json)",
+            label=t("btn_export_json", lang),
             data=json.dumps(current_project_payload, indent=2, ensure_ascii=False).encode("utf-8"),
             file_name=f"{safe_file_stem}.json",
             mime="application/json",
             use_container_width=True,
         )
         uploaded_json = st.file_uploader(
-            "Import Project (.json)",
+            t("lbl_import_json", lang),
             type=["json"],
             key=f"local_json_uploader_{st.session_state['uploader_ver']}",
         )
         if uploaded_json is not None:
-            if st.button("Load Uploaded JSON as New Draft", use_container_width=True):
+            if st.button(t("btn_load_json", lang), use_container_width=True):
                 try:
                     loaded_obj = json.loads(uploaded_json.getvalue().decode("utf-8"))
                     st.session_state["pending_load_payload"] = loaded_obj

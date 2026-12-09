@@ -2840,24 +2840,40 @@ def build_excel_report(
     scenario_results: list[dict] | None = None,
     ups_results: list[dict] | None = None,
     simultaneous_df: pd.DataFrame | None = None,
+    lang: str = "en",
 ) -> bytes:
+    is_fa = (lang == "fa")
+    try:
+        from i18n import localize_dataframe as _loc_df, localize_sheet_name as _loc_sheet
+    except Exception:
+        def _loc_df(df, kind="generic", lang="en"):
+            return df
+        def _loc_sheet(name, lang="en"):
+            return name[:31]
+
     output = BytesIO()
-    sheets = {
-        "Design Summary": summary_metrics_df,
-        "Scenario Comparison": scenario_df,
-    }
+    raw_sheets = [
+        ("Design Summary", "audit", summary_metrics_df),
+        ("Scenario Comparison", "scenario", scenario_df),
+    ]
     if simultaneous_df is not None and not simultaneous_df.empty:
-        sheets["Simultaneous Load Check"] = simultaneous_df
+        raw_sheets.append(("Simultaneous Load Check", "simultaneous", simultaneous_df))
     if ups_scenario_df is not None and not ups_scenario_df.empty:
-        sheets["UPS Scenarios (No PV)"] = ups_scenario_df
-    sheets.update({
-        "Loads & PinLock": loads_df,
-        "MPPT Stringing": mppt_df,
-        "Meters & Phases": meter_summary_df,
-        "Per-Phase (R-S-T)": phase_df,
-        "Cables": cable_df,
-        "Protection (BoS)": prot_df,
-    })
+        raw_sheets.append(("UPS Scenarios (No PV)", "ups", ups_scenario_df))
+    raw_sheets.extend([
+        ("Loads & PinLock", "loads", loads_df),
+        ("MPPT Stringing", "mppt", mppt_df),
+        ("Meters & Phases", "meter_summary", meter_summary_df),
+        ("Per-Phase (R-S-T)", "phase", phase_df),
+        ("Cables", "cables", cable_df),
+        ("Protection (BoS)", "protection", prot_df),
+    ])
+    sheets = {
+        _loc_sheet(name, lang): _loc_df(df, kind, lang)
+        for name, kind, df in raw_sheets
+    }
+    phase_sheet_name = _loc_sheet("Per-Phase (R-S-T)", lang)
+    charts_sheet_name = _loc_sheet("Visual Charts", lang)
 
     from openpyxl.styles import Border, Side
     header_fill = PatternFill(start_color="1B365D", end_color="1B365D", fill_type="solid")
@@ -2877,6 +2893,8 @@ def build_excel_report(
 
             ws = writer.sheets[safe_name]
             ws.freeze_panes = "A2"
+            if is_fa:
+                ws.views.sheetView[0].rightToLeft = True
             ws.row_dimensions[1].height = 24
             for col_idx, col_name in enumerate(out_df.columns, start=1):
                 cell = ws.cell(row=1, column=col_idx)
@@ -2896,7 +2914,7 @@ def build_excel_report(
                     c.font = bold_font if c_idx == 1 else body_font
                     if r_idx % 2 == 1:
                         c.fill = zebra_fill
-                    c.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+                    c.alignment = Alignment(horizontal="right" if is_fa else "left", vertical="center", wrap_text=True)
                     c.border = border
                     col_w = ws.column_dimensions[get_column_letter(c_idx)].width or 20
                     txt_len = len(str(c.value or ""))
@@ -2904,8 +2922,10 @@ def build_excel_report(
                 ws.row_dimensions[r_idx].height = min(max(20, max_lines * 15), 62)
 
         # ---- Build Dedicated 'Visual Charts' Sheet (index=1) with BOTH Native Excel Charts & High-Res PNG Charts ----
-        ws_charts = writer.book.create_sheet(title="Visual Charts", index=1)
+        ws_charts = writer.book.create_sheet(title=charts_sheet_name, index=1)
         ws_charts.views.sheetView[0].showGridLines = False
+        if is_fa:
+            ws_charts.views.sheetView[0].rightToLeft = True
         ws_charts.column_dimensions["A"].width = 3
         ws_charts.column_dimensions["B"].width = 34
         ws_charts.column_dimensions["C"].width = 16
@@ -3046,8 +3066,8 @@ def build_excel_report(
                 cur_row += 22
 
             # Native Chart C: Per-Phase Load Balance right on the 'Per-Phase (R-S-T)' sheet too!
-            if phase_df is not None and not phase_df.empty and "Per-Phase (R-S-T)" in writer.sheets:
-                ws_ph = writer.sheets["Per-Phase (R-S-T)"]
+            if phase_df is not None and not phase_df.empty and phase_sheet_name in writer.sheets:
+                ws_ph = writer.sheets[phase_sheet_name]
                 n_ph = len(phase_df)
                 ch_ph = BarChart()
                 ch_ph.type = "bar"
