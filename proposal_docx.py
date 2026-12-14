@@ -1,23 +1,24 @@
 """
-Corporate RAIMAX Persian Buyer-Focused Technical Proposal Generator (.docx)
-for Solar PV, Hybrid Inverter & Battery Storage Systems (Payesh Energy / RAIMAX).
+Corporate RAIMAX (Payesh Energy Mabna) Persian Buyer-Focused Technical Proposal Generator (.docx)
+for Solar PV, Hybrid Inverter & Battery Storage Systems.
 
-Design Highlights:
-- Exact RAIMAX Corporate Identity: 3-column framed Header on every page (Company emblem right,
-  dynamic Project Title center, RAIMAX + www.Payesh.energy left), floating diagonal RAIMAX
-  watermark behind every page (behindDoc="1"), and 3-column Footer with Teal divider & live
-  Word page numbers.
+Locked Corporate Template Spec:
+- Running Header (Tahoma 9.5pt): 3-column framed box (Company emblem right, concise system +
+  client title center, RAIMAX + www.Payesh.energy left) + floating diagonal RAIMAX watermark
+  centered behind every page (behindDoc="1").
+- Running Footer (Tahoma 7.2pt): Teal top divider, "پایش انرژی مبنا — مهندسی سیستم‌های خورشیدی"
+  right, contact line center, live Word PAGE / NUMPAGES left.
+- Body Typography: Persian Complex Script in B Nazanin with explicit <w:szCs> & <w:bCs>,
+  Latin/technical tokens in Tahoma with calibrated <w:sz>, and ALL digits strictly non-bold
+  Persian numerals (۰-۹, ٫, ٪).
 - Page 1 Executive Cover: Navy Hero Banner + Two-Tone Signature Accent Strip, 2-column Client
-  & Project Table, 4 Executive KPI Cards, and Buyer Value & Architecture Summary.
-- Page 2 Buyer Decision Guide (Uncluttered — Single Unified Matrix):
-  Combines compact Package Specs & Relative Investment Impact right above the Color + B&W
-  Hatched Simultaneous Outage Load Matrix so buyers clearly see how adding heavy loads increases
-  required equipment capacity and capital cost, followed by a Dynamic Buying Recommendation Box
+  & Project Table (smart Date-only row when Proposal Number is blank, concise meter summary,
+  default provider "واحد مهندسی فروش پایش انرژی مبنا"), 4 Executive KPI Cards, and Section 1
+  concise architectural summary bullets (with ۵۰+ متر solar cable wording).
+- Page 2 Buyer Decision Guide: Single unified Color + B&W Hatched Simultaneous Outage Load
+  Matrix with 4 compact equipment & relative investment rows at top, Dynamic Buyer Callout Box,
   and Scope of Supply / Deliverables Table.
-- Page 3 Visual Analytical Charts (Scenario Capacity Comparison + 24h Energy Flow) & Optional
-  Engineering Appendix (Meters, MPPT Stringing, DC/AC Cables, Protection BoS).
-- Pure Persian Typography: All numbers rendered in non-bold Persian digits (۰-۹) with Persian
-  decimal separator (٫) and Persian percentage (٪), eliminating English/RTL unit flipping.
+- Page 3 (Optional via Tab 7 toggles): Analytical Persian Charts + Engineering Appendix.
 """
 
 from __future__ import annotations
@@ -56,7 +57,6 @@ def _load_brand_asset(filename: str, fallback_b64: str) -> BytesIO:
 # ==================== PERSIAN DIGIT & NUMBER FORMATTING ====================
 _FA_DIGIT_TRANS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 
-# Technical standards / URLs / emails where ASCII digits must stay intact
 _PROTECTED_ASCII_RE = re.compile(
     r"(?:https?://\S+|www\.\S+|\S+@\S+\.\S+"
     r"|[A-Za-z][A-Za-z0-9\-_]*[0-9][A-Za-z0-9\-_]*"
@@ -217,7 +217,7 @@ THEMES = {
 }
 
 
-# ==================== LOW-LEVEL OOXML RTL & STYLING HELPERS ====================
+# ==================== LOW-LEVEL OOXML RTL & COMPLEX-SCRIPT HELPERS ====================
 def _set_cell_shd(cell, fill_hex: str, val: str = "clear", pattern_color: str = "auto") -> None:
     tcPr = cell._tc.get_or_add_tcPr()
     for old in tcPr.findall(qn("w:shd")):
@@ -226,7 +226,7 @@ def _set_cell_shd(cell, fill_hex: str, val: str = "clear", pattern_color: str = 
     tcPr.append(shd)
 
 
-def _set_cell_margins(cell, top=80, bottom=80, left=110, right=110) -> None:
+def _set_cell_margins(cell, top=75, bottom=75, left=105, right=105) -> None:
     tcPr = cell._tc.get_or_add_tcPr()
     for old in tcPr.findall(qn("w:tcMar")):
         tcPr.remove(old)
@@ -346,7 +346,6 @@ def _split_bidi_runs(text: str) -> list[tuple[str, bool]]:
     s = str(text)
     if not s:
         return [("", True)]
-    # Pure Persian (including Persian digits ۰-۹ with no Latin letters) stays a single clean RTL run!
     if _has_rtl(s) and not _has_latin(s):
         return [(s, True)]
     if not _has_rtl(s):
@@ -402,33 +401,69 @@ def _split_numbers_nonbold(seg: str, bold: bool) -> list[tuple[str, bool]]:
 def _add_single_run(
     para,
     text: str,
-    font_name: str = "Tahoma",
+    latin_font: str = "Tahoma",
+    cs_font: str = "B Nazanin",
     size_pt: float = 9.0,
+    cs_size_pt: float | None = None,
     bold: bool = False,
     color: RGBColor | None = None,
     is_rtl: bool = True,
 ):
+    """
+    Create a Word run with explicit Complex Script attributes (<w:rFonts w:cs>, <w:szCs>,
+    <w:bCs>, <w:rtl>, <w:lang>) so Persian renders natively in B Nazanin (or Tahoma in
+    header/footer) at the exact optical size without Word falling back to 11pt default.
+    """
     run = para.add_run(str(text))
-    run.font.name = font_name
+    run.font.name = latin_font
     run.font.size = Pt(size_pt)
     run.bold = bool(bold)
     if color is not None:
         run.font.color.rgb = color
+
+    # Calibrate B Nazanin optical size (~1.30x Tahoma) if cs_size_pt not explicitly specified
+    if cs_size_pt is None:
+        eff_cs_pt = round(size_pt * 1.32, 1) if cs_font.lower() == "b nazanin" else size_pt
+    else:
+        eff_cs_pt = cs_size_pt
+
     rPr = run._r.get_or_add_rPr()
+
+    # Fonts (ascii/hAnsi = Tahoma, cs = B Nazanin or Tahoma)
     rFonts = rPr.find(qn("w:rFonts"))
     if rFonts is None:
         rFonts = OxmlElement("w:rFonts")
         rPr.append(rFonts)
-    rFonts.set(qn("w:ascii"), font_name)
-    rFonts.set(qn("w:hAnsi"), font_name)
-    rFonts.set(qn("w:cs"), font_name)
+    rFonts.set(qn("w:ascii"), latin_font)
+    rFonts.set(qn("w:hAnsi"), latin_font)
+    rFonts.set(qn("w:cs"), cs_font)
 
+    # Explicit Latin & Complex Script bold (<w:b> + <w:bCs>)
+    for tag in ("w:b", "w:bCs"):
+        for old in rPr.findall(qn(tag)):
+            rPr.remove(old)
+        el = OxmlElement(tag)
+        el.set(qn("w:val"), "1" if bold else "0")
+        rPr.append(el)
+
+    # Explicit Latin & Complex Script sizes in half-points (<w:sz> + <w:szCs>)
+    sz_hp = str(int(round(size_pt * 2)))
+    sz_cs_hp = str(int(round(eff_cs_pt * 2)))
+    for tag, val_hp in (("w:sz", sz_hp), ("w:szCs", sz_cs_hp)):
+        for old in rPr.findall(qn(tag)):
+            rPr.remove(old)
+        el = OxmlElement(tag)
+        el.set(qn("w:val"), val_hp)
+        rPr.append(el)
+
+    # Explicit BiDi direction (<w:rtl>)
     for old_rtl in rPr.findall(qn("w:rtl")):
         rPr.remove(old_rtl)
     rtl_el = OxmlElement("w:rtl")
     rtl_el.set(qn("w:val"), "1" if is_rtl else "0")
     rPr.append(rtl_el)
 
+    # Explicit Language metadata
     for old_lang in rPr.findall(qn("w:lang")):
         rPr.remove(old_lang)
     lang_el = OxmlElement("w:lang")
@@ -441,8 +476,10 @@ def _add_single_run(
 def _add_run(
     para,
     text: str,
-    font_name: str = "Tahoma",
+    latin_font: str = "Tahoma",
+    cs_font: str = "B Nazanin",
     size_pt: float = 9.0,
+    cs_size_pt: float | None = None,
     bold: bool = False,
     color: RGBColor | None = None,
     rtl: bool = True,
@@ -450,12 +487,16 @@ def _add_run(
 ):
     s = _to_fa_digits(str(text)) if persian_digits else str(text)
     if s == "":
-        return _add_single_run(para, "", font_name=font_name, size_pt=size_pt, bold=False, color=color, is_rtl=False)
+        return _add_single_run(
+            para, "", latin_font=latin_font, cs_font=cs_font,
+            size_pt=size_pt, cs_size_pt=cs_size_pt, bold=False, color=color, is_rtl=False,
+        )
     if not rtl:
         last_run = None
         for sub_txt, sub_bold in _split_numbers_nonbold(s, bold):
             last_run = _add_single_run(
-                para, sub_txt, font_name=font_name, size_pt=size_pt, bold=sub_bold, color=color, is_rtl=False
+                para, sub_txt, latin_font=latin_font, cs_font=cs_font,
+                size_pt=size_pt, cs_size_pt=cs_size_pt, bold=sub_bold, color=color, is_rtl=False,
             )
         return last_run
 
@@ -463,21 +504,22 @@ def _add_run(
     for seg_txt, seg_rtl in _split_bidi_runs(s):
         for sub_txt, sub_bold in _split_numbers_nonbold(seg_txt, bold):
             last_run = _add_single_run(
-                para, sub_txt, font_name=font_name, size_pt=size_pt, bold=sub_bold, color=color, is_rtl=seg_rtl
+                para, sub_txt, latin_font=latin_font, cs_font=cs_font,
+                size_pt=size_pt, cs_size_pt=cs_size_pt, bold=sub_bold, color=color, is_rtl=seg_rtl,
             )
     return last_run
 
 
 def _add_word_field(para, field_name: str, font_name: str = "Tahoma", size_pt: float = 7.5, color: RGBColor | None = None) -> None:
     """Insert a live Word field such as PAGE or NUMPAGES."""
-    r1 = _add_single_run(para, "", font_name=font_name, size_pt=size_pt, color=color, is_rtl=False)
+    r1 = _add_single_run(para, "", latin_font=font_name, cs_font=font_name, size_pt=size_pt, cs_size_pt=size_pt, color=color, is_rtl=False)
     r1._r.append(parse_xml(f'<w:fldChar {nsdecls("w")} w:fldCharType="begin"/>'))
-    r2 = _add_single_run(para, "", font_name=font_name, size_pt=size_pt, color=color, is_rtl=False)
+    r2 = _add_single_run(para, "", latin_font=font_name, cs_font=font_name, size_pt=size_pt, cs_size_pt=size_pt, color=color, is_rtl=False)
     r2._r.append(parse_xml(f'<w:instrText {nsdecls("w")} xml:space="preserve"> {field_name} </w:instrText>'))
-    r3 = _add_single_run(para, "", font_name=font_name, size_pt=size_pt, color=color, is_rtl=False)
+    r3 = _add_single_run(para, "", latin_font=font_name, cs_font=font_name, size_pt=size_pt, cs_size_pt=size_pt, color=color, is_rtl=False)
     r3._r.append(parse_xml(f'<w:fldChar {nsdecls("w")} w:fldCharType="separate"/>'))
-    _add_single_run(para, "۱", font_name=font_name, size_pt=size_pt, color=color, is_rtl=False)
-    r5 = _add_single_run(para, "", font_name=font_name, size_pt=size_pt, color=color, is_rtl=False)
+    _add_single_run(para, "۱", latin_font=font_name, cs_font=font_name, size_pt=size_pt, cs_size_pt=size_pt, color=color, is_rtl=False)
+    r5 = _add_single_run(para, "", latin_font=font_name, cs_font=font_name, size_pt=size_pt, cs_size_pt=size_pt, color=color, is_rtl=False)
     r5._r.append(parse_xml(f'<w:fldChar {nsdecls("w")} w:fldCharType="end"/>'))
 
 
@@ -530,8 +572,10 @@ def _add_floating_watermark(header, img_stream: BytesIO, width_cm: float = 15.0)
 def _write_cell(
     cell,
     text: str,
-    font_name: str,
-    size_pt: float = 8.2,
+    latin_font: str = "Tahoma",
+    cs_font: str = "B Nazanin",
+    size_pt: float = 8.5,
+    cs_size_pt: float | None = None,
     bold: bool = False,
     color: RGBColor | None = None,
     align=WD_ALIGN_PARAGRAPH.CENTER,
@@ -539,7 +583,7 @@ def _write_cell(
     fill_hex: str | None = None,
     shd_val: str = "clear",
     pattern_color: str = "auto",
-    margins: tuple[int, int, int, int] = (65, 65, 90, 90),
+    margins: tuple[int, int, int, int] = (60, 60, 85, 85),
     persian_digits: bool = True,
     bold_first_line_only: bool = False,
 ) -> None:
@@ -557,29 +601,31 @@ def _write_cell(
         ln_disp = _to_fa_digits(ln) if persian_digits else ln
         line_is_rtl = bool(rtl and (_has_rtl(ln_disp) or not _has_latin(ln_disp)))
         if line_is_rtl:
-            _set_para_rtl(p, align=align, space_before=1, space_after=1, line_spacing=1.15)
+            _set_para_rtl(p, align=align, space_before=1, space_after=1, line_spacing=1.14)
         else:
             p.alignment = align
             pf = p.paragraph_format
             pf.space_before = Pt(1)
             pf.space_after = Pt(1)
-            pf.line_spacing = 1.15
+            pf.line_spacing = 1.14
         use_bold = (bold and idx == 0) if bold_first_line_only else bold
         _add_run(
             p,
             ln_disp,
-            font_name=font_name,
+            latin_font=latin_font,
+            cs_font=cs_font,
             size_pt=size_pt,
+            cs_size_pt=cs_size_pt,
             bold=use_bold,
             color=color,
             rtl=line_is_rtl,
-            persian_digits=False,  # already converted above
+            persian_digits=False,
         )
 
 
-def _add_section_heading(doc: Document, title: str, font_name: str, theme: dict) -> None:
+def _add_section_heading(doc: Document, title: str, latin_font: str, cs_font: str, theme: dict) -> None:
     p = doc.add_paragraph()
-    _set_para_rtl(p, align=WD_ALIGN_PARAGRAPH.RIGHT, space_before=9, space_after=4, line_spacing=1.15)
+    _set_para_rtl(p, align=WD_ALIGN_PARAGRAPH.RIGHT, space_before=8, space_after=4, line_spacing=1.15)
     pPr = p._p.get_or_add_pPr()
     pPr.append(
         parse_xml(
@@ -588,16 +634,19 @@ def _add_section_heading(doc: Document, title: str, font_name: str, theme: dict)
             f"</w:pBdr>"
         )
     )
-    _add_run(p, title, font_name=font_name, size_pt=10.6, bold=True, color=theme["text_navy"], rtl=True)
+    _add_run(
+        p, title, latin_font=latin_font, cs_font=cs_font,
+        size_pt=10.5, cs_size_pt=13.5, bold=True, color=theme["text_navy"], rtl=True,
+    )
 
 
-def _add_bullet(doc: Document, lead: str, body: str, font_name: str, theme: dict) -> None:
+def _add_bullet(doc: Document, lead: str, body: str, latin_font: str, cs_font: str, theme: dict) -> None:
     p = doc.add_paragraph()
-    _set_para_rtl(p, align=WD_ALIGN_PARAGRAPH.RIGHT, space_before=1.5, space_after=2.5, line_spacing=1.2)
-    _add_run(p, "▪  ", font_name=font_name, size_pt=8.8, bold=True, color=theme["text_accent"], rtl=True)
+    _set_para_rtl(p, align=WD_ALIGN_PARAGRAPH.RIGHT, space_before=1.5, space_after=2.5, line_spacing=1.18)
+    _add_run(p, "▪  ", latin_font=latin_font, cs_font=cs_font, size_pt=9.0, cs_size_pt=11.0, bold=True, color=theme["text_accent"], rtl=True)
     if lead:
-        _add_run(p, f"{lead}: ", font_name=font_name, size_pt=8.5, bold=True, color=theme["text_navy"], rtl=True)
-    _add_run(p, body, font_name=font_name, size_pt=8.4, bold=False, color=theme["text_dark"], rtl=True)
+        _add_run(p, f"{lead}: ", latin_font=latin_font, cs_font=cs_font, size_pt=8.8, cs_size_pt=11.5, bold=True, color=theme["text_navy"], rtl=True)
+    _add_run(p, body, latin_font=latin_font, cs_font=cs_font, size_pt=8.8, cs_size_pt=11.5, bold=False, color=theme["text_dark"], rtl=True)
 
 
 def _localize_snippet(text: str) -> str:
@@ -621,7 +670,7 @@ def _persianize_load_value(raw_v: str) -> str:
 
 
 def _persianize_sim_condition(raw_label: str, seq_num: int | None = None) -> str:
-    """Translate simultaneous load condition row labels cleanly into buyer-friendly Persian with clean sequential numbering."""
+    """Translate simultaneous load condition row labels cleanly into buyer-friendly Persian with sequential numbering."""
     s = _localize_snippet(str(raw_label))
     s = re.sub(r"(\d+)/(\d+)", lambda m: f"{_to_fa_digits(m.group(1))} از {_to_fa_digits(m.group(2))}", s)
     s = _to_fa_digits(s)
@@ -695,7 +744,6 @@ def _compute_relative_investment_label(sr: dict, baseline: dict) -> str:
     cur_inv = float(sr.get("proposed_inv_kw", 0.0))
     cur_batt = float(sr.get("req_batt_kwh", 0.0))
 
-    # Weighted hardware scale proxy (Battery ~55%, Inverter ~35%, PV ~10% of hybrid CAPEX structure)
     base_pv = max(0.0, float(baseline.get("installed_pv_kwp", 0.0)))
     cur_pv = float(sr.get("installed_pv_kwp", 0.0))
 
@@ -772,6 +820,7 @@ def build_persian_proposal_docx(
     excluded_loads_fa: str = "",
     meters_df: pd.DataFrame | None = None,
     font_name: str = "Tahoma",
+    persian_font_name: str = "B Nazanin",
     include_appendix: bool = False,
     mppt_df: pd.DataFrame | None = None,
     meter_summary_df: pd.DataFrame | None = None,
@@ -800,13 +849,17 @@ def build_persian_proposal_docx(
     chart_scenario_png: bytes | None = None,
     chart_24h_png: bytes | None = None,
 ) -> bytes:
-    """Build the corporate RAIMAX Persian buyer-focused technical proposal (.docx)."""
+    """Build the locked corporate RAIMAX (Payesh Energy Mabna) Persian technical proposal (.docx)."""
     theme = THEMES.get(proposal_theme, THEMES["color_hatched"])
     white_rgb = RGBColor(0xFF, 0xFF, 0xFF)
     light_rgb = RGBColor(0xE2, 0xE8, 0xF0)
 
+    latin_font = font_name.strip() or "Tahoma"
+    cs_font = persian_font_name.strip() or "B Nazanin"
+
     brand_en = provider_brand.strip() or "RAIMAX"
-    company_fa = provider_company.strip() or "پایش انرژی (RAIMAX) — واحد مهندسی سیستم‌های انرژی خورشیدی"
+    company_fa = provider_company.strip() or "واحد مهندسی فروش پایش انرژی مبنا"
+    footer_company_fa = "پایش انرژی مبنا — مهندسی سیستم‌های خورشیدی"
     web_disp = provider_website.strip() or "www.Payesh.energy"
     email_disp = provider_email.strip() or "info@payesh.energy"
     phone_disp = provider_phone.strip() or "+98 21 91 07 0148"
@@ -826,21 +879,34 @@ def build_persian_proposal_docx(
     hero_main_title = proposal_title.strip() or "پروپوزال فنی و مهندسی"
     clean_client = client_name.strip()
     clean_title = project_title.strip()
-    if clean_title and clean_client and clean_client not in clean_title:
-        header_center_title = f"{clean_title} — {clean_client}"
+
+    # Concise Corporate Running Header Center Title (matching user's locked template)
+    if is_no_pv:
+        hdr_sys_short = "سیستم برق اضطراری (UPS)"
+    elif is_no_batt:
+        hdr_sys_short = "سیستم خورشیدی متصل به شبکه"
+    else:
+        hdr_sys_short = "سیستم خورشیدی و ذخیره‌سازی"
+
+    if clean_client:
+        header_center_title = f"{hdr_sys_short} — {clean_client}"
     elif clean_title:
         header_center_title = clean_title
-    elif clean_client:
-        header_center_title = f"سیستم {mode_fa} {clean_client}"
     else:
-        header_center_title = f"پیشنهاد فنی سیستم {mode_fa}"
+        header_center_title = hdr_sys_short
 
-    hero_sub_title = (
-        f"سیستم {mode_fa} — {clean_title}"
-        + (f" ({clean_client})" if (clean_client and clean_client not in clean_title) else "")
-        if clean_title
-        else (f"سیستم {mode_fa} {clean_client}" if clean_client else f"طراحی، مقایسه گزینه‌های اجرایی و مشخصات فنی سیستم {mode_fa}")
-    )
+    # Hero Banner Subtitle: avoid duplicating "سیستم ..." when project_title already starts with it!
+    client_paren = f" ({clean_client})" if (clean_client and clean_client not in clean_title) else ""
+    if clean_title:
+        if clean_title.startswith(("سیستم", "پروژه", "نیروگاه", "طراحی")):
+            hero_sub_title = f"{clean_title}{client_paren}"
+        else:
+            hero_sub_title = f"سیستم {mode_fa} — {clean_title}{client_paren}"
+    elif clean_client:
+        hero_sub_title = f"سیستم {mode_fa} {clean_client}"
+    else:
+        hero_sub_title = f"طراحی، مقایسه گزینه‌های اجرایی و مشخصات فنی سیستم {mode_fa}"
+
     en_sub_line = f"{proposal_subtitle_en.strip() or 'TECHNICAL & ENGINEERING PROPOSAL'}   |   {brand_en} SOLAR SOLUTIONS"
 
     doc = Document()
@@ -880,7 +946,10 @@ def build_persian_proposal_docx(
 
     p_ht = h_tbl.cell(0, 1).paragraphs[0]
     _set_para_rtl(p_ht, align=WD_ALIGN_PARAGRAPH.CENTER, space_before=0, space_after=0, line_spacing=1.15)
-    _add_run(p_ht, header_center_title, font_name=font_name, size_pt=9.8, bold=True, color=theme["text_navy"], rtl=True)
+    _add_run(
+        p_ht, header_center_title, latin_font=latin_font, cs_font=latin_font,
+        size_pt=9.5, cs_size_pt=9.5, bold=True, color=theme["text_navy"], rtl=True,
+    )
 
     p_ll = h_tbl.cell(0, 2).paragraphs[0]
     _set_para_rtl(p_ll, align=WD_ALIGN_PARAGRAPH.CENTER, space_before=0, space_after=0, line_spacing=1.0)
@@ -910,21 +979,25 @@ def build_persian_proposal_docx(
 
     p_fr = f_tbl.cell(0, 0).paragraphs[0]
     _set_para_rtl(p_fr, align=WD_ALIGN_PARAGRAPH.RIGHT, space_before=0, space_after=0)
-    _add_run(p_fr, f"پایش انرژی ({brand_en}) — مهندسی سیستم‌های خورشیدی", font_name=font_name, size_pt=7.3, bold=True, color=theme["text_navy"], rtl=True)
+    _add_run(
+        p_fr, footer_company_fa, latin_font=latin_font, cs_font=latin_font,
+        size_pt=7.2, cs_size_pt=7.2, bold=True, color=theme["text_navy"], rtl=True,
+    )
 
     p_fc = f_tbl.cell(0, 1).paragraphs[0]
     _set_para_rtl(p_fc, align=WD_ALIGN_PARAGRAPH.CENTER, space_before=0, space_after=0)
     _add_run(
         p_fc, f"{web_disp}   |   {email_disp}   |   {phone_disp}",
-        font_name=font_name, size_pt=7.2, color=theme["text_muted"], rtl=False, persian_digits=False,
+        latin_font=latin_font, cs_font=latin_font, size_pt=7.1, cs_size_pt=7.1,
+        color=theme["text_muted"], rtl=False, persian_digits=False,
     )
 
     p_fl = f_tbl.cell(0, 2).paragraphs[0]
     _set_para_rtl(p_fl, align=WD_ALIGN_PARAGRAPH.LEFT, space_before=0, space_after=0)
-    _add_run(p_fl, "صفحه ", font_name=font_name, size_pt=7.5, color=theme["text_muted"], rtl=True)
-    _add_word_field(p_fl, "PAGE", font_name=font_name, size_pt=7.5, color=theme["text_navy"])
-    _add_run(p_fl, " از ", font_name=font_name, size_pt=7.5, color=theme["text_muted"], rtl=True)
-    _add_word_field(p_fl, "NUMPAGES", font_name=font_name, size_pt=7.5, color=theme["text_navy"])
+    _add_run(p_fl, "صفحه ", latin_font=latin_font, cs_font=latin_font, size_pt=7.4, cs_size_pt=7.4, color=theme["text_muted"], rtl=True)
+    _add_word_field(p_fl, "PAGE", font_name=latin_font, size_pt=7.4, color=theme["text_navy"])
+    _add_run(p_fl, " از ", latin_font=latin_font, cs_font=latin_font, size_pt=7.4, cs_size_pt=7.4, color=theme["text_muted"], rtl=True)
+    _add_word_field(p_fl, "NUMPAGES", font_name=latin_font, size_pt=7.4, color=theme["text_navy"])
 
     # ==================== PAGE 1: HERO BANNER + TWO-TONE STRIP ====================
     hero_tbl = doc.add_table(rows=2, cols=2)
@@ -935,21 +1008,30 @@ def build_persian_proposal_docx(
     hero_top = hero_tbl.cell(0, 0).merge(hero_tbl.cell(0, 1))
     hero_top.width = Cm(18.0)
     _set_cell_shd(hero_top, theme["primary"])
-    _set_cell_margins(hero_top, top=400, bottom=360, left=260, right=320)
-    _set_row_height(hero_tbl.rows[0], 4.9, "atLeast")
+    _set_cell_margins(hero_top, top=360, bottom=320, left=260, right=320)
+    _set_row_height(hero_tbl.rows[0], 4.6, "atLeast")
     hero_top.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
 
     p_h1 = hero_top.paragraphs[0]
-    _set_para_rtl(p_h1, align=WD_ALIGN_PARAGRAPH.RIGHT, space_before=4, space_after=12, line_spacing=1.15)
-    _add_run(p_h1, hero_main_title, font_name=font_name, size_pt=21.5, bold=True, color=white_rgb, rtl=True)
+    _set_para_rtl(p_h1, align=WD_ALIGN_PARAGRAPH.RIGHT, space_before=2, space_after=10, line_spacing=1.15)
+    _add_run(
+        p_h1, hero_main_title, latin_font=latin_font, cs_font=cs_font,
+        size_pt=17.5, cs_size_pt=22.0, bold=True, color=white_rgb, rtl=True,
+    )
 
     p_h2 = hero_top.add_paragraph()
     _set_para_rtl(p_h2, align=WD_ALIGN_PARAGRAPH.RIGHT, space_before=2, space_after=10, line_spacing=1.2)
-    _add_run(p_h2, hero_sub_title, font_name=font_name, size_pt=11.0, bold=False, color=light_rgb, rtl=True)
+    _add_run(
+        p_h2, hero_sub_title, latin_font=latin_font, cs_font=cs_font,
+        size_pt=10.5, cs_size_pt=13.5, bold=False, color=light_rgb, rtl=True,
+    )
 
     p_h3 = hero_top.add_paragraph()
     _set_para_rtl(p_h3, align=WD_ALIGN_PARAGRAPH.RIGHT, space_before=4, space_after=0, line_spacing=1.1)
-    _add_run(p_h3, en_sub_line, font_name=font_name, size_pt=8.6, bold=True, color=theme["text_hero_en"], rtl=False, persian_digits=False)
+    _add_run(
+        p_h3, en_sub_line, latin_font=latin_font, cs_font=latin_font,
+        size_pt=9.0, cs_size_pt=9.0, bold=True, color=theme["text_hero_en"], rtl=False, persian_digits=False,
+    )
 
     _set_row_height(hero_tbl.rows[1], 0.22, "exact")
     c_bar_right = hero_tbl.cell(1, 0)
@@ -966,7 +1048,7 @@ def build_persian_proposal_docx(
     c_bar_left.paragraphs[0].paragraph_format.space_after = Pt(0)
 
     # ==================== CLIENT & PROJECT METADATA TABLE ====================
-    _add_section_heading(doc, "اطلاعات مشتری و پروژه", font_name, theme)
+    _add_section_heading(doc, "اطلاعات مشتری و پروژه", latin_font, cs_font, theme)
 
     n_meters = 0
     n_ats = 0
@@ -982,8 +1064,6 @@ def build_persian_proposal_docx(
         if n_1p > 0:
             m_parts.append(f"{_fmt_fa(n_1p, 0)} کنتور تک‌فاز")
         meters_summary_str = " + ".join(m_parts) if m_parts else f"{_fmt_fa(n_meters, 0)} کنتور"
-        if n_ats > 0:
-            meters_summary_str += f" ({_fmt_fa(n_ats, 0)} کنتور تحت پوشش کلید انتقال خودکار ATS)"
 
     pkg_summary_parts = [f"اینورتر {_fmt_fa(proposed_inv_kw, 1)} کیلووات {phase_short}"]
     if not is_no_batt:
@@ -994,18 +1074,22 @@ def build_persian_proposal_docx(
         )
     pkg_summary_line = f"{mode_fa} ({phase_fa}) — " + " + ".join(pkg_summary_parts)
 
-    doc_num_date = []
-    if proposal_number.strip():
-        doc_num_date.append(f"شماره سند: {proposal_number.strip()}")
-    if proposal_date.strip():
-        doc_num_date.append(f"تاریخ ارائه: {_to_fa_digits(proposal_date.strip(), convert_all=True)}")
-    doc_num_date_str = "     |     ".join(doc_num_date) if doc_num_date else "—"
+    clean_num = proposal_number.strip()
+    clean_date = _to_fa_digits(proposal_date.strip(), convert_all=True) if proposal_date.strip() else ""
+    if clean_num and clean_date:
+        date_row = ("شماره سند و تاریخ ارائه", f"شماره سند: {clean_num}     |     تاریخ ارائه: {clean_date}")
+    elif clean_date:
+        date_row = ("تاریخ ارائه", clean_date)
+    elif clean_num:
+        date_row = ("شماره سند", clean_num)
+    else:
+        date_row = ("تاریخ ارائه", "—")
 
     client_rows = [
         ("مشتری / کارفرما", clean_client or "—"),
         ("عنوان پروژه", clean_title or f"طراحی و اجرای سیستم {mode_fa}"),
         ("محل پروژه", project_location.strip() or "—"),
-        ("شماره سند و تاریخ ارائه", doc_num_date_str),
+        date_row,
         ("مشخصات انشعاب موجود", meters_summary_str),
         ("معماری و پکیج پیشنهادی اصلی", pkg_summary_line),
         ("تهیه‌کننده / ارائه‌دهنده", prepared_by.strip() or company_fa),
@@ -1020,18 +1104,20 @@ def build_persian_proposal_docx(
 
     for ri, (lbl, val) in enumerate(client_rows):
         _set_row_cant_split(c_tbl.rows[ri])
-        _set_row_height(c_tbl.rows[ri], 0.70, "atLeast")
+        _set_row_height(c_tbl.rows[ri], 0.68, "atLeast")
         c_tbl.cell(ri, 0).width = Cm(4.8)
         c_tbl.cell(ri, 1).width = Cm(13.2)
         _write_cell(
-            c_tbl.cell(ri, 0), lbl, font_name, size_pt=8.4, bold=True,
+            c_tbl.cell(ri, 0), lbl, latin_font=latin_font, cs_font=cs_font,
+            size_pt=8.8, cs_size_pt=11.8, bold=True,
             color=theme["text_navy"], align=WD_ALIGN_PARAGRAPH.RIGHT,
-            fill_hex=theme["label_bg"], margins=(60, 60, 110, 120),
+            fill_hex=theme["label_bg"], margins=(55, 55, 110, 120),
         )
         _write_cell(
-            c_tbl.cell(ri, 1), val, font_name, size_pt=8.4, bold=(ri == 0),
+            c_tbl.cell(ri, 1), val, latin_font=latin_font, cs_font=cs_font,
+            size_pt=8.8, cs_size_pt=11.8, bold=(ri == 0),
             color=theme["text_dark"], align=WD_ALIGN_PARAGRAPH.RIGHT,
-            fill_hex="FFFFFF" if ri % 2 == 0 else theme["zebra"], margins=(60, 60, 110, 120),
+            fill_hex="FFFFFF" if ri % 2 == 0 else theme["zebra"], margins=(55, 55, 110, 120),
         )
 
     # ==================== 4 EXECUTIVE KPI CARDS (PAGE 1 — NON-BOLD PERSIAN DIGITS) ====================
@@ -1100,31 +1186,31 @@ def build_persian_proposal_docx(
         cell.width = Cm(4.5)
         cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
         _set_cell_shd(cell, fill_bg)
-        _set_cell_margins(cell, top=85, bottom=80, left=65, right=65)
+        _set_cell_margins(cell, top=80, bottom=75, left=60, right=60)
         _set_cell_borders(cell, top=("18", top_col), bottom=("4", theme["border"]), left=("4", theme["border"]), right=("4", theme["border"]))
 
         p1 = cell.paragraphs[0]
         _set_para_rtl(p1, align=WD_ALIGN_PARAGRAPH.CENTER, space_before=0, space_after=3)
-        _add_run(p1, k_title, font_name=font_name, size_pt=7.7, bold=True, color=theme["text_muted"], rtl=True)
+        _add_run(p1, k_title, latin_font=latin_font, cs_font=cs_font, size_pt=8.2, cs_size_pt=10.8, bold=True, color=theme["text_muted"], rtl=True)
 
-        # Non-bold Persian numbers for clean modern executive look
         p2 = cell.add_paragraph()
         _set_para_rtl(p2, align=WD_ALIGN_PARAGRAPH.CENTER, space_before=1, space_after=3)
-        _add_run(p2, k_big, font_name=font_name, size_pt=10.4, bold=False, color=big_rgb, rtl=True)
+        _add_run(p2, k_big, latin_font=latin_font, cs_font=cs_font, size_pt=10.2, cs_size_pt=13.5, bold=False, color=big_rgb, rtl=True)
 
         p3 = cell.add_paragraph()
-        _set_para_rtl(p3, align=WD_ALIGN_PARAGRAPH.CENTER, space_before=1, space_after=0, line_spacing=1.16)
-        _add_run(p3, k_sub, font_name=font_name, size_pt=7.2, bold=False, color=theme["text_dark"], rtl=True)
+        _set_para_rtl(p3, align=WD_ALIGN_PARAGRAPH.CENTER, space_before=1, space_after=0, line_spacing=1.15)
+        _add_run(p3, k_sub, latin_font=latin_font, cs_font=cs_font, size_pt=7.8, cs_size_pt=10.0, bold=False, color=theme["text_dark"], rtl=True)
 
-    # ==================== SECTION 1: EXECUTIVE ARCHITECTURE & BUYER VALUE (PAGE 1) ====================
-    _add_section_heading(doc, "۱. خلاصه راهکار مهندسی و مزایای کلیدی برای کارفرما", font_name, theme)
+    # ==================== SECTION 1: EXECUTIVE ARCHITECTURE SUMMARY (PAGE 1) ====================
+    _add_section_heading(doc, "۱. خلاصه راهکار مهندسی و مزایای کلیدی", latin_font, cs_font, theme)
 
     if n_meters > 1 and n_ats > 0:
         _add_bullet(
             doc,
-            f"استقلال کامل {_fmt_fa(n_meters, 0)} کنتور در حالت عادی و قطع برق بی‌دغدغه",
+            f"استقلال کامل {_fmt_fa(n_meters, 0)} کنتور در حالت عادی و قطع برق",
             f"در شرایط عادی هر کنتور به‌صورت مستقل از شبکه تغذیه می‌شود (بدون تداخل قبوض) و در لحظه قطعی برق، تابلوی انتقال خودکار ATS ({'چهارپل 3P+N' if ac_is_3p else 'دوپل 1P+N'}) مدارهای اضطراری را ایمن و بدون ریسک نول مشترک به اینورتر مرکزی متصل می‌کند.",
-            font_name,
+            latin_font,
+            cs_font,
             theme,
         )
     else:
@@ -1132,27 +1218,29 @@ def build_persian_proposal_docx(
             doc,
             "تأمین برق مطمئن و حفاظت تجهیزات حساس",
             f"تأمین توان پیوسته با اینورتر {_fmt_fa(proposed_inv_kw, 1)} کیلووات ({phase_fa}) دارای سقف تحمل هجومی {_fmt_fa(surge_cap_kw, 1)} کیلووات و سوئیچ خودکار ATS در زمان قطعی برق شهر.",
-            font_name,
+            latin_font,
+            cs_font,
             theme,
         )
 
     if not is_no_batt:
-        aut_txt = f" و دوام تخمینی حدود {_fmt_fa(autonomy_h, 1)} ساعت در بار هم‌زمان اضطراری" if autonomy_h > 0 else ""
         _add_bullet(
             doc,
             "ذخیره‌سازی انرژی با راندمان بالا و طول عمر بالا",
-            f"بانک باتری لیتیومی {_fmt_fa(installed_kwh, 1)} کیلووات‌ساعت در ولتاژ {_fmt_fa(batt_voltage, 1)} ولت ({_fmt_fa(batt_ah, 0)} آمپرساعت) با حدود {_fmt_fa(usable_ac_kwh, 1)} کیلووات‌ساعت انرژی قابل استفاده{aut_txt}.",
-            font_name,
+            f"بانک باتری لیتیومی {_fmt_fa(installed_kwh, 1)} کیلووات‌ساعت در ولتاژ {_fmt_fa(batt_voltage, 1)} ولت ({_fmt_fa(batt_ah, 0)} آمپرساعت) با حدود {_fmt_fa(usable_ac_kwh, 1)} کیلووات‌ساعت انرژی قابل استفاده.",
+            latin_font,
+            cs_font,
             theme,
         )
     if not is_no_pv:
-        cable_note = f" به همراه {_fmt_fa(included_solar_cable_m, 0)} متر کابل خورشیدی استاندارد" if included_solar_cable_m > 0 else ""
+        cable_note = f" به همراه {_fmt_fa(included_solar_cable_m, 0)}+ متر کابل خورشیدی استاندارد" if included_solar_cable_m > 0 else ""
         roof_note = f" (نیاز فضایی بام با سازه پرگولا حدود {_fmt_fa(pergola_roof_m2, 0)} مترمربع)" if pergola_roof_m2 > 0 else ""
         _add_bullet(
             doc,
             "تولید برق خورشیدی روزانه و کاهش وابستگی به شبکه",
             f"نصب {_fmt_fa(installed_panels, 0)} پنل {_fmt_fa(panel_watt, 0)} وات (جمعاً {_fmt_fa(installed_pv_kwp, 1)} کیلووات‌پیک) با تولید روزانه تخمینی {_fmt_fa(daily_gen_min_kwh, 0)} تا {_fmt_fa(daily_gen_max_kwh, 0)} کیلووات‌ساعت در روز{roof_note}{cable_note}.",
-            font_name,
+            latin_font,
+            cs_font,
             theme,
         )
     if excluded_loads_fa.strip():
@@ -1160,7 +1248,8 @@ def build_persian_proposal_docx(
             doc,
             "مدیریت هوشمند هزینه با جداسازی بارهای غیرضروری",
             f"بارهای «{excluded_loads_fa.strip()}» روی برق شهر باقی می‌مانند تا از بزرگ‌شدن غیرضروری ظرفیت اینورتر و باتری (و تحمیل هزینه اضافه خرید) جلوگیری شود.",
-            font_name,
+            latin_font,
+            cs_font,
             theme,
         )
 
@@ -1176,17 +1265,18 @@ def build_persian_proposal_docx(
         _add_section_heading(
             doc,
             "۲. راهنمای انتخاب پکیج: اثر افزودن بارهای سنگین بر ظرفیت دستگاه‌ها و هزینه سرمایه‌گذاری",
-            font_name,
+            latin_font,
+            cs_font,
             theme,
         )
         sec_num = 3
 
         p_s2 = doc.add_paragraph()
-        _set_para_rtl(p_s2, align=WD_ALIGN_PARAGRAPH.RIGHT, space_before=1, space_after=5)
+        _set_para_rtl(p_s2, align=WD_ALIGN_PARAGRAPH.RIGHT, space_before=1, space_after=4)
         _add_run(
             p_s2,
             "هرچه تعداد وسایل سنگین روشن هم‌زمان در قطعی برق بیشتر باشد، ظرفیت اینورتر و بانک باتری — و به‌تبع آن هزینه سرمایه‌گذاری — افزایش می‌یابد. جدول زیر به‌صورت شفاف نشان می‌دهد هر گزینه کدام سطح از مصرف ساختمان را پوشش می‌دهد:",
-            font_name=font_name, size_pt=8.3, color=theme["text_dark"],
+            latin_font=latin_font, cs_font=cs_font, size_pt=8.6, cs_size_pt=11.4, color=theme["text_dark"],
         )
 
         sim_cols = list(simultaneous_df.columns)
@@ -1195,7 +1285,6 @@ def build_persian_proposal_docx(
         matched_scens = [_match_scenario_for_col(cn, active_scenarios) for cn in scen_cols]
         base_scen = matched_scens[0] if (matched_scens and matched_scens[0] is not None) else (active_scenarios[0] if active_scenarios else None)
 
-        # Skip raw row 0 ("Inverter Continuous / Per-Phase Cap") from simultaneous_df because we present 4 clean buyer rows at top!
         sim_body_rows = []
         for idx_r, (_, srow) in enumerate(simultaneous_df.iterrows()):
             first_txt = str(srow[sim_cols[0]])
@@ -1203,7 +1292,6 @@ def build_persian_proposal_docx(
                 continue
             sim_body_rows.append(srow)
 
-        # Build unified table: 1 header + 4 compact buyer-spec rows + N color/hatched outage-load rows
         has_specs = any(m is not None for m in matched_scens)
         n_spec_rows = 4 if has_specs else 0
         total_rows = 1 + n_spec_rows + len(sim_body_rows)
@@ -1218,7 +1306,6 @@ def build_persian_proposal_docx(
         w_cs = Cm(round((18.0 - 7.7) / max(1, n_cols - 2), 2))
         sim_hl: set[int] = set()
 
-        # Header Row
         for ci, col_n in enumerate(sim_cols):
             sim_tbl.cell(0, ci).width = w_c0 if ci == 0 else (w_c1 if ci == 1 else w_cs)
             if ci == 0:
@@ -1237,14 +1324,14 @@ def build_persian_proposal_docx(
             else:
                 ht = _to_fa_digits(str(col_n))
             _write_cell(
-                sim_tbl.cell(0, ci), ht, font_name, size_pt=7.9, bold=True,
+                sim_tbl.cell(0, ci), ht, latin_font=latin_font, cs_font=cs_font,
+                size_pt=8.2, cs_size_pt=10.8, bold=True,
                 color=white_rgb, fill_hex=theme["accent"] if ci in sim_hl else theme["primary"],
-                margins=(65, 65, 70, 70),
+                margins=(58, 58, 65, 65),
             )
 
         cur_row = 1
 
-        # Top 4 Compact Equipment & Cost-Impact Rows
         if has_specs and base_scen is not None:
             def _spec_inv(sr: dict | None) -> str:
                 if not sr:
@@ -1291,33 +1378,32 @@ def build_persian_proposal_docx(
                 sim_tbl.cell(cur_row, 0).width = w_c0
                 sim_tbl.cell(cur_row, 1).width = w_c1
                 _write_cell(
-                    sim_tbl.cell(cur_row, 0), s_lbl, font_name, size_pt=7.8, bold=True,
+                    sim_tbl.cell(cur_row, 0), s_lbl, latin_font=latin_font, cs_font=cs_font,
+                    size_pt=8.2, cs_size_pt=10.8, bold=True,
                     color=theme["text_navy"], align=WD_ALIGN_PARAGRAPH.RIGHT, fill_hex=theme["spec_bg"],
-                    margins=(55, 55, 80, 85),
+                    margins=(50, 50, 75, 80),
                 )
                 _write_cell(
-                    sim_tbl.cell(cur_row, 1), s_tag, font_name, size_pt=7.4, bold=False,
+                    sim_tbl.cell(cur_row, 1), s_tag, latin_font=latin_font, cs_font=cs_font,
+                    size_pt=7.8, cs_size_pt=10.2, bold=False,
                     color=theme["text_muted"], align=WD_ALIGN_PARAGRAPH.CENTER, fill_hex=theme["spec_bg"],
-                    margins=(55, 55, 60, 60),
+                    margins=(50, 50, 55, 55),
                 )
                 for idx_s, sr in enumerate(matched_scens):
                     ci = idx_s + 2
                     sim_tbl.cell(cur_row, ci).width = w_cs
                     is_hl = ci in sim_hl
                     _write_cell(
-                        sim_tbl.cell(cur_row, ci),
-                        s_fn(sr),
-                        font_name,
-                        size_pt=7.6,
-                        bold=False,  # Numbers & spec rows stay clean non-bold!
+                        sim_tbl.cell(cur_row, ci), s_fn(sr),
+                        latin_font=latin_font, cs_font=cs_font,
+                        size_pt=8.0, cs_size_pt=10.5, bold=False,
                         color=theme["text_navy"] if is_hl else theme["text_dark"],
                         align=WD_ALIGN_PARAGRAPH.CENTER,
                         fill_hex=theme["accent_soft"] if is_hl else theme["spec_bg"],
-                        margins=(55, 55, 65, 65),
+                        margins=(50, 50, 60, 60),
                     )
                 cur_row += 1
 
-        # Color + Hatched Simultaneous Outage Load Rows
         for r_i, srow in enumerate(sim_body_rows):
             _set_row_cant_split(sim_tbl.rows[cur_row])
             base_bg = theme["zebra"] if r_i % 2 == 1 else "FFFFFF"
@@ -1326,15 +1412,17 @@ def build_persian_proposal_docx(
                 raw_v = str(srow[col_n])
                 if ci == 0:
                     _write_cell(
-                        sim_tbl.cell(cur_row, ci), _persianize_sim_condition(raw_v, seq_num=r_i + 1), font_name,
-                        size_pt=7.8, bold=False, color=theme["text_dark"],
-                        align=WD_ALIGN_PARAGRAPH.RIGHT, fill_hex=base_bg, margins=(55, 55, 80, 85),
+                        sim_tbl.cell(cur_row, ci), _persianize_sim_condition(raw_v, seq_num=r_i + 1),
+                        latin_font=latin_font, cs_font=cs_font,
+                        size_pt=8.2, cs_size_pt=10.6, bold=False, color=theme["text_dark"],
+                        align=WD_ALIGN_PARAGRAPH.RIGHT, fill_hex=base_bg, margins=(50, 50, 75, 80),
                     )
                 elif ci == 1:
                     _write_cell(
-                        sim_tbl.cell(cur_row, ci), _persianize_load_value(raw_v), font_name,
-                        size_pt=7.6, bold=False, color=theme["text_dark"],
-                        align=WD_ALIGN_PARAGRAPH.CENTER, fill_hex=base_bg, margins=(55, 55, 60, 60),
+                        sim_tbl.cell(cur_row, ci), _persianize_load_value(raw_v),
+                        latin_font=latin_font, cs_font=cs_font,
+                        size_pt=8.0, cs_size_pt=10.4, bold=False, color=theme["text_dark"],
+                        align=WD_ALIGN_PARAGRAPH.CENTER, fill_hex=base_bg, margins=(50, 50, 55, 55),
                     )
                 else:
                     disp, kind = _format_sim_status_fa(raw_v)
@@ -1351,18 +1439,22 @@ def build_persian_proposal_docx(
                         s_val, s_col, s_fill = ("clear", "auto", theme["accent_soft"] if ci in sim_hl else base_bg)
                         txt_c = theme["text_navy"] if ci in sim_hl else theme["text_dark"]
 
-                    # Bold ONLY the short Persian status icon/word (line 0); percentages on line 1 stay regular non-bold!
                     _write_cell(
-                        sim_tbl.cell(cur_row, ci), disp, font_name, size_pt=7.6,
+                        sim_tbl.cell(cur_row, ci), disp,
+                        latin_font=latin_font, cs_font=cs_font,
+                        size_pt=8.0, cs_size_pt=10.4,
                         bold=True, bold_first_line_only=True, color=txt_c,
                         align=WD_ALIGN_PARAGRAPH.CENTER, fill_hex=s_fill,
-                        shd_val=s_val, pattern_color=s_col, margins=(55, 55, 60, 60),
+                        shd_val=s_val, pattern_color=s_col, margins=(50, 50, 55, 55),
                     )
             cur_row += 1
 
         p_leg = doc.add_paragraph()
-        _set_para_rtl(p_leg, align=WD_ALIGN_PARAGRAPH.RIGHT, space_before=3, space_after=5)
-        _add_run(p_leg, theme["legend"], font_name=font_name, size_pt=7.4, bold=True, color=theme["text_muted"])
+        _set_para_rtl(p_leg, align=WD_ALIGN_PARAGRAPH.RIGHT, space_before=3, space_after=4)
+        _add_run(
+            p_leg, theme["legend"], latin_font=latin_font, cs_font=cs_font,
+            size_pt=7.8, cs_size_pt=10.0, bold=True, color=theme["text_muted"],
+        )
 
         # Dynamic Buyer Decision & Cost-Tradeoff Callout Box
         scen_a = active_scenarios[0] if len(active_scenarios) >= 1 else None
@@ -1403,26 +1495,28 @@ def build_persian_proposal_docx(
             bc = buy_tbl.cell(0, 0)
             bc.width = Cm(18.0)
             _set_cell_shd(bc, theme["buy_bg"])
-            _set_cell_margins(bc, top=80, bottom=80, left=110, right=115)
+            _set_cell_margins(bc, top=75, bottom=75, left=105, right=110)
             bc.text = ""
             if bc.paragraphs and bc.paragraphs[0].runs:
                 for _er in list(bc.paragraphs[0].runs):
                     bc.paragraphs[0]._p.remove(_er._r)
 
             p_bh = bc.paragraphs[0]
-            _set_para_rtl(p_bh, align=WD_ALIGN_PARAGRAPH.RIGHT, space_before=0, space_after=4)
-            _add_run(p_bh, "جمع‌بندی تصمیم‌گیری خرید (نکات کلیدی برای انتخاب نهایی کارفرما)", font_name=font_name, size_pt=8.8, bold=True, color=theme["text_navy"])
+            _set_para_rtl(p_bh, align=WD_ALIGN_PARAGRAPH.RIGHT, space_before=0, space_after=3)
+            _add_run(
+                p_bh, "جمع‌بندی تصمیم‌گیری خرید (نکات کلیدی برای انتخاب نهایی)",
+                latin_font=latin_font, cs_font=cs_font, size_pt=9.2, cs_size_pt=11.8, bold=True, color=theme["text_navy"],
+            )
 
             for lead_t, body_t in buy_lines:
                 pb = bc.add_paragraph()
-                _set_para_rtl(pb, align=WD_ALIGN_PARAGRAPH.RIGHT, space_before=1.5, space_after=2.0, line_spacing=1.18)
-                _add_run(pb, "•  ", font_name=font_name, size_pt=8.2, bold=True, color=theme["text_accent"])
-                _add_run(pb, f"{lead_t}: ", font_name=font_name, size_pt=8.0, bold=True, color=theme["text_navy"])
-                _add_run(pb, body_t, font_name=font_name, size_pt=7.9, bold=False, color=theme["text_dark"])
+                _set_para_rtl(pb, align=WD_ALIGN_PARAGRAPH.RIGHT, space_before=1.2, space_after=1.8, line_spacing=1.16)
+                _add_run(pb, "•  ", latin_font=latin_font, cs_font=cs_font, size_pt=8.5, cs_size_pt=10.8, bold=True, color=theme["text_accent"])
+                _add_run(pb, f"{lead_t}: ", latin_font=latin_font, cs_font=cs_font, size_pt=8.4, cs_size_pt=10.8, bold=True, color=theme["text_navy"])
+                _add_run(pb, body_t, latin_font=latin_font, cs_font=cs_font, size_pt=8.3, cs_size_pt=10.8, bold=False, color=theme["text_dark"])
 
     elif has_ups_only_table:
-        # Clean compact UPS comparison when system is Backup-Only without simultaneous_df
-        _add_section_heading(doc, "۲. مقایسه گزینه‌های برق اضطراری (UPS بدون پنل)", font_name, theme)
+        _add_section_heading(doc, "۲. مقایسه گزینه‌های برق اضطراری (UPS بدون پنل)", latin_font, cs_font, theme)
         sec_num = 3
         u_tbl = doc.add_table(rows=len(ups_results) + 1, cols=5)
         _set_table_rtl(u_tbl)
@@ -1433,7 +1527,10 @@ def build_persian_proposal_docx(
         u_ws = [Cm(4.5), Cm(2.5), Cm(3.2), Cm(3.6), Cm(4.2)]
         for ci, h in enumerate(u_hdrs):
             u_tbl.cell(0, ci).width = u_ws[ci]
-            _write_cell(u_tbl.cell(0, ci), h, font_name, size_pt=8.0, bold=True, color=white_rgb, fill_hex=theme["primary"])
+            _write_cell(
+                u_tbl.cell(0, ci), h, latin_font=latin_font, cs_font=cs_font,
+                size_pt=8.2, cs_size_pt=10.8, bold=True, color=white_rgb, fill_hex=theme["primary"],
+            )
         u_base = ups_results[0]
         for ri, ur in enumerate(ups_results, start=1):
             _set_row_cant_split(u_tbl.rows[ri])
@@ -1448,12 +1545,13 @@ def build_persian_proposal_docx(
             for ci, v in enumerate(vals):
                 u_tbl.cell(ri, ci).width = u_ws[ci]
                 _write_cell(
-                    u_tbl.cell(ri, ci), v, font_name, size_pt=7.8, bold=False,
+                    u_tbl.cell(ri, ci), v, latin_font=latin_font, cs_font=cs_font,
+                    size_pt=8.0, cs_size_pt=10.5, bold=False,
                     color=theme["text_dark"], align=WD_ALIGN_PARAGRAPH.RIGHT if ci == 0 else WD_ALIGN_PARAGRAPH.CENTER, fill_hex=bg,
                 )
 
     # ==================== SCOPE OF SUPPLY & BUYER DELIVERABLES (BOTTOM OF PAGE 2) ====================
-    _add_section_heading(doc, f"{_fmt_fa(sec_num, 0)}. اقلام اصلی، خدمات اجرایی و نکات بهره‌برداری پکیج پیشنهادی", font_name, theme)
+    _add_section_heading(doc, f"{_fmt_fa(sec_num, 0)}. اقلام اصلی، خدمات اجرایی و نکات بهره‌برداری پکیج پیشنهادی", latin_font, cs_font, theme)
     sec_num += 1
 
     scope_rows = [
@@ -1462,7 +1560,7 @@ def build_persian_proposal_docx(
             (
                 f"اینورتر مرکزی {_fmt_fa(proposed_inv_kw, 1)} کیلووات {phase_short}"
                 + (f"، بانک باتری لیتیومی {_fmt_fa(installed_kwh, 1)} کیلووات‌ساعت ({_fmt_fa(batt_voltage, 1)} ولت) با BMS هوشمند" if not is_no_batt else "")
-                + (f"، {_fmt_fa(installed_panels, 0)} عدد پنل {_fmt_fa(panel_watt, 0)} وات و {_fmt_fa(included_solar_cable_m, 0)} متر کابل خورشیدی استاندارد" if not is_no_pv else "")
+                + (f"، {_fmt_fa(installed_panels, 0)} عدد پنل {_fmt_fa(panel_watt, 0)} وات و {_fmt_fa(included_solar_cable_m, 0)}+ متر کابل خورشیدی استاندارد" if not is_no_pv else "")
                 + "."
             ),
         ),
@@ -1472,7 +1570,7 @@ def build_persian_proposal_docx(
         ),
         (
             "خدمات نصب، راه‌اندازی و تحویل",
-            "طراحی نهایی، نصب و سیم‌بندی استاندارد، بالانس فازهای کنتورها، تست واقعی قطع برق (Blackout Test)، راه‌اندازی اپلیکیشن مانیتورینگ و آموزش کامل بهره‌برداری.",
+            "طراحی نهایی، نصب و سیم‌بندی استاندارد، بالانس فازهای کنتورها، تست واقعی قطع برق، راه‌اندازی اپلیکیشن مانیتورینگ و آموزش کامل بهره‌برداری.",
         ),
         (
             "پیش‌نیازها و نکات محل پروژه",
@@ -1493,14 +1591,16 @@ def build_persian_proposal_docx(
         sc_del_tbl.cell(ri, 0).width = Cm(4.4)
         sc_del_tbl.cell(ri, 1).width = Cm(13.6)
         _write_cell(
-            sc_del_tbl.cell(ri, 0), s_k, font_name, size_pt=8.0, bold=True,
+            sc_del_tbl.cell(ri, 0), s_k, latin_font=latin_font, cs_font=cs_font,
+            size_pt=8.4, cs_size_pt=10.8, bold=True,
             color=theme["text_navy"], align=WD_ALIGN_PARAGRAPH.RIGHT,
-            fill_hex=theme["label_bg"], margins=(55, 55, 85, 95),
+            fill_hex=theme["label_bg"], margins=(50, 50, 80, 90),
         )
         _write_cell(
-            sc_del_tbl.cell(ri, 1), s_v, font_name, size_pt=7.9, bold=False,
+            sc_del_tbl.cell(ri, 1), s_v, latin_font=latin_font, cs_font=cs_font,
+            size_pt=8.3, cs_size_pt=10.8, bold=False,
             color=theme["text_dark"], align=WD_ALIGN_PARAGRAPH.RIGHT,
-            fill_hex="FFFFFF" if ri % 2 == 0 else theme["zebra"], margins=(55, 55, 85, 95),
+            fill_hex="FFFFFF" if ri % 2 == 0 else theme["zebra"], margins=(50, 50, 80, 90),
         )
 
     # ==================== PAGE 3: VISUAL CHARTS & OPTIONAL ENGINEERING APPENDIX ====================
@@ -1510,7 +1610,7 @@ def build_persian_proposal_docx(
         doc.add_page_break()
 
     if has_charts_sec:
-        _add_section_heading(doc, f"{_fmt_fa(sec_num, 0)}. نمودارهای تحلیلی مقایسه ظرفیت گزینه‌ها و تراز انرژی ۲۴ ساعته", font_name, theme)
+        _add_section_heading(doc, f"{_fmt_fa(sec_num, 0)}. نمودارهای تحلیلی مقایسه ظرفیت گزینه‌ها و تراز انرژی ۲۴ ساعته", latin_font, cs_font, theme)
         sec_num += 1
         n_ch = len(valid_charts)
         ch_tbl = doc.add_table(rows=1, cols=n_ch)
@@ -1530,7 +1630,7 @@ def build_persian_proposal_docx(
             pc.add_run().add_picture(BytesIO(png_b), width=Cm(pic_cm))
 
     if include_appendix:
-        _add_section_heading(doc, f"{_fmt_fa(sec_num, 0)}. پیوست مهندسی (کنتورها، استرینگ‌بندی MPPT، کابل‌کشی و حفاظت BoS)", font_name, theme)
+        _add_section_heading(doc, f"{_fmt_fa(sec_num, 0)}. پیوست مهندسی (کنتورها، استرینگ‌بندی MPPT، کابل‌کشی و حفاظت BoS)", latin_font, cs_font, theme)
 
         def _append_df_table(sub_title: str, df_in: pd.DataFrame | None, table_kind: str) -> None:
             if df_in is None or df_in.empty:
@@ -1543,7 +1643,10 @@ def build_persian_proposal_docx(
 
             p_sub = doc.add_paragraph()
             _set_para_rtl(p_sub, align=WD_ALIGN_PARAGRAPH.RIGHT, space_before=6, space_after=2)
-            _add_run(p_sub, sub_title, font_name=font_name, size_pt=8.7, bold=True, color=theme["text_navy"])
+            _add_run(
+                p_sub, sub_title, latin_font=latin_font, cs_font=cs_font,
+                size_pt=8.8, cs_size_pt=11.4, bold=True, color=theme["text_navy"],
+            )
 
             cols = list(df_loc.columns)
             tbl = doc.add_table(rows=len(df_loc) + 1, cols=len(cols))
@@ -1556,8 +1659,9 @@ def build_persian_proposal_docx(
             for ci, c_name in enumerate(cols):
                 tbl.cell(0, ci).width = col_w
                 _write_cell(
-                    tbl.cell(0, ci), str(c_name), font_name, size_pt=7.3, bold=True,
-                    color=white_rgb, fill_hex=theme["primary"], margins=(50, 50, 50, 50),
+                    tbl.cell(0, ci), str(c_name), latin_font=latin_font, cs_font=cs_font,
+                    size_pt=7.4, cs_size_pt=9.8, bold=True,
+                    color=white_rgb, fill_hex=theme["primary"], margins=(48, 48, 48, 48),
                 )
 
             for ri, (_, r_data) in enumerate(df_loc.iterrows(), start=1):
@@ -1566,10 +1670,10 @@ def build_persian_proposal_docx(
                 for ci, c_name in enumerate(cols):
                     tbl.cell(ri, ci).width = col_w
                     _write_cell(
-                        tbl.cell(ri, ci), str(r_data[c_name]), font_name, size_pt=7.2,
-                        bold=False, color=theme["text_dark"],
+                        tbl.cell(ri, ci), str(r_data[c_name]), latin_font=latin_font, cs_font=cs_font,
+                        size_pt=7.3, cs_size_pt=9.6, bold=False, color=theme["text_dark"],
                         align=WD_ALIGN_PARAGRAPH.RIGHT if ci == 0 else WD_ALIGN_PARAGRAPH.CENTER,
-                        fill_hex=bg, margins=(45, 45, 48, 48),
+                        fill_hex=bg, margins=(44, 44, 46, 46),
                     )
 
         sub_i = 1
