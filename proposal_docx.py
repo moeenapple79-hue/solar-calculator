@@ -1,20 +1,23 @@
 """
-Corporate RAIMAX Persian Multi-Scenario Technical Proposal Generator (.docx)
+Corporate RAIMAX Persian Buyer-Focused Technical Proposal Generator (.docx)
 for Solar PV, Hybrid Inverter & Battery Storage Systems (Payesh Energy / RAIMAX).
 
-Features:
-- 3-column framed Corporate Header on every page (Company emblem right, dynamic Project Title
-  center, RAIMAX + www.Payesh.energy left) + floating diagonal RAIMAX background watermark.
-- 3-column Corporate Footer with Teal top divider, contact details & live Word page numbers.
+Design Highlights:
+- Exact RAIMAX Corporate Identity: 3-column framed Header on every page (Company emblem right,
+  dynamic Project Title center, RAIMAX + www.Payesh.energy left), floating diagonal RAIMAX
+  watermark behind every page (behindDoc="1"), and 3-column Footer with Teal divider & live
+  Word page numbers.
 - Page 1 Executive Cover: Navy Hero Banner + Two-Tone Signature Accent Strip, 2-column Client
-  & Project Table, 4 Executive KPI Cards, and Architectural Summary Bullets.
-- Page 2 Comparative Analysis: Multi-Scenario Comparison Table (Auto A/B/C + Highlighted
-  Company Proposal ★) + Simultaneous Building Load vs. Inverter Matrix with 3 print-calibrated
-  visual themes ("color_hatched" default, "color", "bw_hatched").
-- Page 3 Visual Analytical Charts (Scenario Comparison + 24h Energy Flow) & Optional
+  & Project Table, 4 Executive KPI Cards, and Buyer Value & Architecture Summary.
+- Page 2 Buyer Decision Guide (Uncluttered — Single Unified Matrix):
+  Combines compact Package Specs & Relative Investment Impact right above the Color + B&W
+  Hatched Simultaneous Outage Load Matrix so buyers clearly see how adding heavy loads increases
+  required equipment capacity and capital cost, followed by a Dynamic Buying Recommendation Box
+  and Scope of Supply / Deliverables Table.
+- Page 3 Visual Analytical Charts (Scenario Capacity Comparison + 24h Energy Flow) & Optional
   Engineering Appendix (Meters, MPPT Stringing, DC/AC Cables, Protection BoS).
-- Self-contained embedded brand PNGs (zero broken paths on Streamlit Cloud), with optional
-  override via local assets/logo_company_right.png, assets/logo_raimax_left.png, assets/watermark_raimax.png.
+- Pure Persian Typography: All numbers rendered in non-bold Persian digits (۰-۹) with Persian
+  decimal separator (٫) and Persian percentage (٪), eliminating English/RTL unit flipping.
 """
 
 from __future__ import annotations
@@ -50,18 +53,81 @@ def _load_brand_asset(filename: str, fallback_b64: str) -> BytesIO:
     return BytesIO(base64.b64decode(fallback_b64))
 
 
+# ==================== PERSIAN DIGIT & NUMBER FORMATTING ====================
+_FA_DIGIT_TRANS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
+
+# Technical standards / URLs / emails where ASCII digits must stay intact
+_PROTECTED_ASCII_RE = re.compile(
+    r"(?:https?://\S+|www\.\S+|\S+@\S+\.\S+"
+    r"|[A-Za-z][A-Za-z0-9\-_]*[0-9][A-Za-z0-9\-_]*"
+    r"|[0-9]+P(?:\+N)?"
+    r"|[0-9]+-Pole"
+    r"|mm2)"
+)
+
+_NUM_SPAN_RE = re.compile(r"[۰-۹0-9]+(?:[٫/\.:\-][۰-۹0-9]+)*[%٪]?")
+_RTL_CHAR_RE = re.compile(r"[\u0600-\u06ff\ufb50-\ufeff]")
+_LTR_RUN_RE = re.compile(
+    r"(?:(?:<=|>=|[~±≤≥])\s*)?"
+    r"(?:[A-Za-z0-9]|[۰-۹]+\s*(?=[A-Za-z]))"
+    r"(?:(?:(?!\s\+\s)[A-Za-z0-9۰-۹._/%:+\-×²³°=<>\(\)\[\] ])*[A-Za-z0-9²³%°\)\]])?"
+)
+
+
+def _to_fa_digits(text: str, convert_all: bool = False) -> str:
+    """Convert ASCII digits to Persian digits (۰-۹), decimal dots to ٫, and % to ٪."""
+    s = str(text)
+    if not s:
+        return s
+
+    def _conv(chunk: str) -> str:
+        chunk = re.sub(r"(?<=\d)\.(?=\d)", "٫", chunk)
+        chunk = re.sub(r"(?<=\d)%", "٪", chunk)
+        return chunk.translate(_FA_DIGIT_TRANS)
+
+    if convert_all:
+        return _conv(s)
+
+    out: list[str] = []
+    pos = 0
+    for m in _PROTECTED_ASCII_RE.finditer(s):
+        if m.start() > pos:
+            out.append(_conv(s[pos : m.start()]))
+        out.append(m.group(0))
+        pos = m.end()
+    if pos < len(s):
+        out.append(_conv(s[pos:]))
+    return "".join(out)
+
+
+def _fmt_fa(val: float, decimals: int = 1) -> str:
+    """Format a float cleanly (strips redundant .0) using Persian digits."""
+    try:
+        x = float(val)
+    except Exception:
+        return _to_fa_digits(str(val), convert_all=True)
+    if decimals <= 0 or abs(x - round(x)) < 1e-6:
+        raw = f"{int(round(x))}"
+    else:
+        raw = f"{x:.{decimals}f}".rstrip("0").rstrip(".")
+    return _to_fa_digits(raw, convert_all=True)
+
+
 # ==================== THEME PALETTES ====================
 THEMES = {
     "color_hatched": {
-        "primary": "1B365D",       # Navy
-        "accent": "00716F",        # Corporate RAIMAX Teal
-        "slate_dark": "2B333B",    # Signature dark strip right
-        "accent_soft": "E6F4F3",   # Soft teal highlight
-        "blue_soft": "EBF3FA",     # Soft blue KPI highlight
+        "primary": "1B365D",
+        "accent": "00716F",
+        "slate_dark": "2B333B",
+        "accent_soft": "E6F4F3",
+        "blue_soft": "EBF3FA",
         "label_bg": "EEF2F7",
         "zebra": "F8FAFC",
+        "spec_bg": "F1F5F9",
         "callout_bg": "FEF7E6",
         "callout_border": "D97706",
+        "buy_bg": "F0F9FF",
+        "buy_border": "00716F",
         "border": "CBD5E1",
         "hdr_border": "64748B",
         "text_dark": RGBColor(0x1E, 0x29, 0x3B),
@@ -78,8 +144,8 @@ THEMES = {
         "legend": (
             "راهنمای وضعیت‌ها (رنگی + هاشور مناسب چاپ سیاه‌وسفید):   "
             "سبز ساده: ✓ پاسخگو با حاشیه مطمئن   |   "
-            "نارنجی با هاشور مورب (///): ▲ مدیریت‌شده / نزدیک سقف   |   "
-            "قرمز با هاشور متقاطع (XXX): ✕ اضافه‌بار (قطع می‌شود)"
+            "نارنجی با هاشور مورب: ▲ مدیریت بار / نزدیک سقف   |   "
+            "قرمز با هاشور متقاطع: ✕ اضافه‌بار (قطع می‌شود)"
         ),
     },
     "color": {
@@ -90,8 +156,11 @@ THEMES = {
         "blue_soft": "EBF3FA",
         "label_bg": "EEF2F7",
         "zebra": "F8FAFC",
+        "spec_bg": "F1F5F9",
         "callout_bg": "FEF7E6",
         "callout_border": "D97706",
+        "buy_bg": "F0F9FF",
+        "buy_border": "00716F",
         "border": "CBD5E1",
         "hdr_border": "64748B",
         "text_dark": RGBColor(0x1E, 0x29, 0x3B),
@@ -108,7 +177,7 @@ THEMES = {
         "legend": (
             "راهنمای رنگ‌بندی:   "
             "سبز: ✓ پاسخگو با حاشیه مطمئن   |   "
-            "زرد/نارنجی: ▲ مدیریت‌شده / لبِ مرز   |   "
+            "نارنجی: ▲ مدیریت بار / نزدیک سقف   |   "
             "قرمز: ✕ اضافه‌بار (قطع می‌شود)"
         ),
     },
@@ -120,8 +189,11 @@ THEMES = {
         "blue_soft": "F4F6F8",
         "label_bg": "EDF1F5",
         "zebra": "F8FAFC",
+        "spec_bg": "F1F5F9",
         "callout_bg": "F8FAFC",
         "callout_border": "475569",
+        "buy_bg": "F8FAFC",
+        "buy_border": "334155",
         "border": "94A3B8",
         "hdr_border": "475569",
         "text_dark": RGBColor(0x11, 0x18, 0x27),
@@ -138,8 +210,8 @@ THEMES = {
         "legend": (
             "راهنمای جدول (مناسب چاپ سیاه‌وسفید):   "
             "سفید ساده: ✓ پاسخگو بدون محدودیت   |   "
-            "هاشور مورب (///): ▲ نیازمند مدیریت بار / نزدیک سقف   |   "
-            "هاشور متقاطع تیره (XXX): ✕ اضافه‌بار (قطع می‌شود)"
+            "هاشور مورب: ▲ مدیریت بار / نزدیک سقف   |   "
+            "هاشور متقاطع تیره: ✕ اضافه‌بار (قطع می‌شود)"
         ),
     },
 }
@@ -243,15 +315,12 @@ def _set_para_rtl(para, align=WD_ALIGN_PARAGRAPH.RIGHT, space_before=2, space_af
     pf.line_spacing = line_spacing
 
 
-_RTL_CHAR_RE = re.compile(r"[\u0600-\u06ff\ufb50-\ufeff]")
-_LTR_RUN_RE = re.compile(
-    r"(?:(?:<=|>=|[~±≤≥])\s*)?[A-Za-z0-9]"
-    r"(?:(?:(?!\s\+\s)[A-Za-z0-9._/%:+\-×²³°=<>\(\)\[\] ])*[A-Za-z0-9²³%°\)\]])?"
-)
-
-
 def _has_rtl(s: str) -> bool:
     return bool(_RTL_CHAR_RE.search(str(s)))
+
+
+def _has_latin(s: str) -> bool:
+    return bool(re.search(r"[A-Za-z]", str(s)))
 
 
 def _balance_trailing_parens(seg: str) -> tuple[str, str]:
@@ -273,14 +342,13 @@ def _balance_trailing_parens(seg: str) -> tuple[str, str]:
 
 
 def _split_bidi_runs(text: str) -> list[tuple[str, bool]]:
-    """
-    Split mixed Persian + technical/numeric text into explicit RTL and LTR runs so
-    Microsoft Word never reverses numbers next to Latin units (e.g., '30 kW', '45.0 kW',
-    '60.7 kWh (152 Ah)', '~79 m²', '1405/09/18').
-    """
+    """Split mixed Persian + Latin technical tokens into explicit RTL and LTR runs."""
     s = str(text)
     if not s:
         return [("", True)]
+    # Pure Persian (including Persian digits ۰-۹ with no Latin letters) stays a single clean RTL run!
+    if _has_rtl(s) and not _has_latin(s):
+        return [(s, True)]
     if not _has_rtl(s):
         return [(s, False)]
 
@@ -295,7 +363,7 @@ def _split_bidi_runs(text: str) -> list[tuple[str, bool]]:
             st -= 1
             seg = s[st:en]
         seg_clean, tail = _balance_trailing_parens(seg)
-        if not seg_clean:
+        if not seg_clean or not _has_latin(seg_clean):
             continue
         if st > pos:
             parts.append((s[pos:st], True))
@@ -315,6 +383,22 @@ def _split_bidi_runs(text: str) -> list[tuple[str, bool]]:
     return merged or [(s, True)]
 
 
+def _split_numbers_nonbold(seg: str, bold: bool) -> list[tuple[str, bool]]:
+    """Ensure digits are NEVER rendered bold even inside bold labels, headers, or badges."""
+    if not bold or not _NUM_SPAN_RE.search(seg):
+        return [(seg, bold)]
+    out: list[tuple[str, bool]] = []
+    pos = 0
+    for m in _NUM_SPAN_RE.finditer(seg):
+        if m.start() > pos:
+            out.append((seg[pos : m.start()], True))
+        out.append((m.group(0), False))
+        pos = m.end()
+    if pos < len(seg):
+        out.append((seg[pos:], True))
+    return [(t, b) for t, b in out if t]
+
+
 def _add_single_run(
     para,
     text: str,
@@ -327,7 +411,7 @@ def _add_single_run(
     run = para.add_run(str(text))
     run.font.name = font_name
     run.font.size = Pt(size_pt)
-    run.bold = bold
+    run.bold = bool(bold)
     if color is not None:
         run.font.color.rgb = color
     rPr = run._r.get_or_add_rPr()
@@ -362,28 +446,38 @@ def _add_run(
     bold: bool = False,
     color: RGBColor | None = None,
     rtl: bool = True,
+    persian_digits: bool = True,
 ):
-    s = str(text)
-    if s == "" or not rtl:
-        return _add_single_run(para, s, font_name=font_name, size_pt=size_pt, bold=bold, color=color, is_rtl=False)
+    s = _to_fa_digits(str(text)) if persian_digits else str(text)
+    if s == "":
+        return _add_single_run(para, "", font_name=font_name, size_pt=size_pt, bold=False, color=color, is_rtl=False)
+    if not rtl:
+        last_run = None
+        for sub_txt, sub_bold in _split_numbers_nonbold(s, bold):
+            last_run = _add_single_run(
+                para, sub_txt, font_name=font_name, size_pt=size_pt, bold=sub_bold, color=color, is_rtl=False
+            )
+        return last_run
+
     last_run = None
     for seg_txt, seg_rtl in _split_bidi_runs(s):
-        last_run = _add_single_run(
-            para, seg_txt, font_name=font_name, size_pt=size_pt, bold=bold, color=color, is_rtl=seg_rtl
-        )
+        for sub_txt, sub_bold in _split_numbers_nonbold(seg_txt, bold):
+            last_run = _add_single_run(
+                para, sub_txt, font_name=font_name, size_pt=size_pt, bold=sub_bold, color=color, is_rtl=seg_rtl
+            )
     return last_run
 
 
 def _add_word_field(para, field_name: str, font_name: str = "Tahoma", size_pt: float = 7.5, color: RGBColor | None = None) -> None:
     """Insert a live Word field such as PAGE or NUMPAGES."""
-    r1 = _add_run(para, "", font_name=font_name, size_pt=size_pt, color=color, rtl=False)
+    r1 = _add_single_run(para, "", font_name=font_name, size_pt=size_pt, color=color, is_rtl=False)
     r1._r.append(parse_xml(f'<w:fldChar {nsdecls("w")} w:fldCharType="begin"/>'))
-    r2 = _add_run(para, "", font_name=font_name, size_pt=size_pt, color=color, rtl=False)
+    r2 = _add_single_run(para, "", font_name=font_name, size_pt=size_pt, color=color, is_rtl=False)
     r2._r.append(parse_xml(f'<w:instrText {nsdecls("w")} xml:space="preserve"> {field_name} </w:instrText>'))
-    r3 = _add_run(para, "", font_name=font_name, size_pt=size_pt, color=color, rtl=False)
+    r3 = _add_single_run(para, "", font_name=font_name, size_pt=size_pt, color=color, is_rtl=False)
     r3._r.append(parse_xml(f'<w:fldChar {nsdecls("w")} w:fldCharType="separate"/>'))
-    _add_run(para, "1", font_name=font_name, size_pt=size_pt, color=color, rtl=False)
-    r5 = _add_run(para, "", font_name=font_name, size_pt=size_pt, color=color, rtl=False)
+    _add_single_run(para, "۱", font_name=font_name, size_pt=size_pt, color=color, is_rtl=False)
+    r5 = _add_single_run(para, "", font_name=font_name, size_pt=size_pt, color=color, is_rtl=False)
     r5._r.append(parse_xml(f'<w:fldChar {nsdecls("w")} w:fldCharType="end"/>'))
 
 
@@ -446,6 +540,8 @@ def _write_cell(
     shd_val: str = "clear",
     pattern_color: str = "auto",
     margins: tuple[int, int, int, int] = (65, 65, 90, 90),
+    persian_digits: bool = True,
+    bold_first_line_only: bool = False,
 ) -> None:
     cell.text = ""
     if cell.paragraphs and cell.paragraphs[0].runs:
@@ -458,7 +554,8 @@ def _write_cell(
     lines = str(text).split("\n")
     for idx, ln in enumerate(lines):
         p = cell.paragraphs[0] if idx == 0 else cell.add_paragraph()
-        line_is_rtl = bool(rtl and _has_rtl(ln))
+        ln_disp = _to_fa_digits(ln) if persian_digits else ln
+        line_is_rtl = bool(rtl and (_has_rtl(ln_disp) or not _has_latin(ln_disp)))
         if line_is_rtl:
             _set_para_rtl(p, align=align, space_before=1, space_after=1, line_spacing=1.15)
         else:
@@ -467,12 +564,22 @@ def _write_cell(
             pf.space_before = Pt(1)
             pf.space_after = Pt(1)
             pf.line_spacing = 1.15
-        _add_run(p, ln, font_name=font_name, size_pt=size_pt, bold=bold, color=color, rtl=line_is_rtl)
+        use_bold = (bold and idx == 0) if bold_first_line_only else bold
+        _add_run(
+            p,
+            ln_disp,
+            font_name=font_name,
+            size_pt=size_pt,
+            bold=use_bold,
+            color=color,
+            rtl=line_is_rtl,
+            persian_digits=False,  # already converted above
+        )
 
 
 def _add_section_heading(doc: Document, title: str, font_name: str, theme: dict) -> None:
     p = doc.add_paragraph()
-    _set_para_rtl(p, align=WD_ALIGN_PARAGRAPH.RIGHT, space_before=10, space_after=5, line_spacing=1.15)
+    _set_para_rtl(p, align=WD_ALIGN_PARAGRAPH.RIGHT, space_before=9, space_after=4, line_spacing=1.15)
     pPr = p._p.get_or_add_pPr()
     pPr.append(
         parse_xml(
@@ -481,7 +588,7 @@ def _add_section_heading(doc: Document, title: str, font_name: str, theme: dict)
             f"</w:pBdr>"
         )
     )
-    _add_run(p, title, font_name=font_name, size_pt=10.8, bold=True, color=theme["text_navy"], rtl=True)
+    _add_run(p, title, font_name=font_name, size_pt=10.6, bold=True, color=theme["text_navy"], rtl=True)
 
 
 def _add_bullet(doc: Document, lead: str, body: str, font_name: str, theme: dict) -> None:
@@ -489,45 +596,8 @@ def _add_bullet(doc: Document, lead: str, body: str, font_name: str, theme: dict
     _set_para_rtl(p, align=WD_ALIGN_PARAGRAPH.RIGHT, space_before=1.5, space_after=2.5, line_spacing=1.2)
     _add_run(p, "▪  ", font_name=font_name, size_pt=8.8, bold=True, color=theme["text_accent"], rtl=True)
     if lead:
-        _add_run(p, f"{lead}: ", font_name=font_name, size_pt=8.6, bold=True, color=theme["text_navy"], rtl=True)
-    _add_run(p, body, font_name=font_name, size_pt=8.5, bold=False, color=theme["text_dark"], rtl=True)
-
-
-def _fa_scenario_header(sr: dict) -> tuple[str, bool]:
-    name = str(sr.get("name", ""))
-    is_man = bool(sr.get("is_manual", False)) or name.startswith("Company Proposal")
-    ikw = float(sr.get("proposed_inv_kw", 0.0))
-    bkwh = float(sr.get("req_batt_kwh", 0.0))
-    if is_man:
-        return f"پیشنهاد اصلی شرکت ★\n({ikw:g} kW / {bkwh:.0f} kWh)", True
-    if name.startswith("Scenario A"):
-        return f"سناریو A (مرجع پایه)\n({ikw:g} kW / {bkwh:.0f} kWh)", False
-    if name.startswith("Scenario B"):
-        return f"سناریو B (تمام‌بار DOL)\n({ikw:g} kW / {bkwh:.0f} kWh)", False
-    if name.startswith("Scenario C"):
-        return f"سناریو C (سافت‌استارتر/VFD)\n({ikw:g} kW / {bkwh:.0f} kWh)", False
-    return f"{name}\n({ikw:g} kW / {bkwh:.0f} kWh)", False
-
-
-def _format_sim_status_fa(raw_val: str) -> tuple[str, str]:
-    s = str(raw_val)
-    if s.startswith("OK (") or "پاسخگو" in s:
-        m = re.search(r"\((\d+%)", s)
-        pct = f"\n({m.group(1)} — حاشیه مطمئن)" if m else ""
-        return f"✓ پاسخگو{pct}", "ok"
-    if s.startswith("Managed (") or "مدیریت" in s:
-        m = re.search(r"\((\d+%)", s)
-        pct = f"\n({m.group(1)} — مدیریت بار)" if m else ""
-        return f"▲ پاسخگو{pct}", "warn"
-    if s.startswith("Tight (") or "لبِ مرز" in s:
-        m = re.search(r"\((\d+%)", s)
-        pct = f"\n({m.group(1)} — ریسک هجومی)" if m else ""
-        return f"▲ لبِ مرز{pct}", "warn"
-    if s.startswith("OVERLOAD (") or "اضافه‌بار" in s:
-        m = re.search(r"\((\d+%)", s)
-        pct = f"\n({m.group(1)} — قطع می‌شود)" if m else ""
-        return f"✕ اضافه‌بار{pct}", "err"
-    return s, "neutral"
+        _add_run(p, f"{lead}: ", font_name=font_name, size_pt=8.5, bold=True, color=theme["text_navy"], rtl=True)
+    _add_run(p, body, font_name=font_name, size_pt=8.4, bold=False, color=theme["text_dark"], rtl=True)
 
 
 def _localize_snippet(text: str) -> str:
@@ -536,6 +606,141 @@ def _localize_snippet(text: str) -> str:
         return localize_text_snippet(text, "fa")
     except Exception:
         return str(text)
+
+
+def _persianize_load_value(raw_v: str) -> str:
+    """Convert '9.3 kW / 10.3 kVA' -> '۹٫۳ کیلووات (۱۰٫۳ کاوا)' cleanly in Persian."""
+    s = str(raw_v).strip()
+    m = re.match(r"^([0-9.]+)\s*kW\s*/\s*([0-9.]+)\s*kVA$", s, flags=re.IGNORECASE)
+    if m:
+        kw = _fmt_fa(float(m.group(1)), 1)
+        kva = _fmt_fa(float(m.group(2)), 1)
+        return f"{kw} کیلووات\n({kva} کاوا)"
+    s = s.replace("kVA", "کاوا").replace("kWh", "کیلووات‌ساعت").replace("kWp", "کیلووات‌پیک").replace("kW", "کیلووات")
+    return _to_fa_digits(s)
+
+
+def _persianize_sim_condition(raw_label: str, seq_num: int | None = None) -> str:
+    """Translate simultaneous load condition row labels cleanly into buyer-friendly Persian with clean sequential numbering."""
+    s = _localize_snippet(str(raw_label))
+    s = re.sub(r"(\d+)/(\d+)", lambda m: f"{_to_fa_digits(m.group(1))} از {_to_fa_digits(m.group(2))}", s)
+    s = _to_fa_digits(s)
+    if seq_num is not None:
+        s = re.sub(r"^[۰-۹0-9]+\s*[\.\-\)]\s*", f"{_fmt_fa(seq_num, 0)}. ", s)
+    return s
+
+
+def _summarize_heavy_loads_fa(heavy_loads: list[str] | None) -> str:
+    """Turn technical/English heavy load names into a concise, natural Persian phrase for buyers."""
+    if not heavy_loads:
+        return ""
+    groups: list[str] = []
+    other: list[str] = []
+    for raw in heavy_loads:
+        low = str(raw).lower()
+        if any(k in low for k in ("split", "ac", "cooler", "کولر")):
+            if "کولرهای گازی" not in groups:
+                groups.append("کولرهای گازی")
+        elif any(k in low for k in ("chiller", "چیلر")):
+            if "چیلر" not in groups:
+                groups.append("چیلر")
+        elif any(k in low for k in ("elev", "lift", "آسانسور")):
+            if "آسانسور" not in groups:
+                groups.append("آسانسور")
+        elif any(k in low for k in ("pool", "استخر", "جکوزی")):
+            if "تجهیزات استخر" not in groups:
+                groups.append("تجهیزات استخر")
+        elif any(k in low for k in ("pump", "پمپ", "booster")):
+            if "پمپ‌های سنگین" not in groups:
+                groups.append("پمپ‌های سنگین")
+        elif any(k in low for k in ("heater", "boiler", "بخاری", "موتورخانه")):
+            if "گرمایش برقی/موتورخانه" not in groups:
+                groups.append("گرمایش برقی/موتورخانه")
+        else:
+            clean = _to_fa_digits(str(raw).strip())
+            if clean and clean not in other:
+                other.append(clean)
+    all_lbls = groups + other[:2]
+    return "، ".join(all_lbls)
+
+
+def _format_sim_status_fa(raw_val: str) -> tuple[str, str]:
+    s = str(raw_val)
+    if s.startswith("OK (") or "پاسخگو" in s:
+        m = re.search(r"\((\d+)%", s)
+        pct = f"\n({_to_fa_digits(m.group(1))}٪ — حاشیه مطمئن)" if m else ""
+        return f"✓ پاسخگو{pct}", "ok"
+    if s.startswith("Managed (") or "مدیریت" in s:
+        m = re.search(r"\((\d+)%", s)
+        pct = f"\n({_to_fa_digits(m.group(1))}٪ — مدیریت بار)" if m else ""
+        return f"▲ پاسخگو{pct}", "warn"
+    if s.startswith("Tight (") or "لبِ مرز" in s:
+        m = re.search(r"\((\d+)%", s)
+        pct = f"\n({_to_fa_digits(m.group(1))}٪ — نزدیک سقف)" if m else ""
+        return f"▲ لبِ مرز{pct}", "warn"
+    if s.startswith("OVERLOAD (") or "اضافه‌بار" in s:
+        m = re.search(r"\((\d+)%", s)
+        pct = f"\n({_to_fa_digits(m.group(1))}٪ — قطع می‌شود)" if m else ""
+        return f"✕ اضافه‌بار{pct}", "err"
+    return _to_fa_digits(s), "neutral"
+
+
+def _compute_relative_investment_label(sr: dict, baseline: dict) -> str:
+    """
+    Provide an honest, sizing-grounded relative investment tier (NO fabricated Toman prices)
+    comparing this scenario's equipment capacity against the baseline (Scenario A / UPS-1).
+    """
+    base_inv = max(1.0, float(baseline.get("proposed_inv_kw", 1.0)))
+    base_batt = max(0.0, float(baseline.get("req_batt_kwh", 0.0)))
+    cur_inv = float(sr.get("proposed_inv_kw", 0.0))
+    cur_batt = float(sr.get("req_batt_kwh", 0.0))
+
+    # Weighted hardware scale proxy (Battery ~55%, Inverter ~35%, PV ~10% of hybrid CAPEX structure)
+    base_pv = max(0.0, float(baseline.get("installed_pv_kwp", 0.0)))
+    cur_pv = float(sr.get("installed_pv_kwp", 0.0))
+
+    inv_r = cur_inv / base_inv
+    batt_r = (cur_batt / base_batt) if base_batt > 0.5 else 1.0
+    pv_r = (cur_pv / base_pv) if base_pv > 0.5 else 1.0
+
+    if base_batt > 0.5 and base_pv > 0.5:
+        idx = 0.35 * inv_r + 0.55 * batt_r + 0.10 * pv_r
+    elif base_batt > 0.5:
+        idx = 0.40 * inv_r + 0.60 * batt_r
+    else:
+        idx = 0.55 * inv_r + 0.45 * pv_r
+
+    if sr.get("name") == baseline.get("name") or abs(idx - 1.0) <= 0.06:
+        return "اقتصادی (مبنای پایه)\nکمترین ظرفیت و سرمایه"
+
+    diffs = []
+    if cur_inv > base_inv + 0.5:
+        diffs.append(f"اینورتر {_fmt_fa(cur_inv - base_inv, 0)} کیلووات بیشتر")
+    elif cur_inv < base_inv - 0.5:
+        diffs.append(f"اینورتر {_fmt_fa(base_inv - cur_inv, 0)} کیلووات کمتر")
+    if cur_batt > base_batt + 1.0:
+        diffs.append(f"باتری {_fmt_fa(cur_batt - base_batt, 0)} کیلووات‌ساعت بیشتر")
+    elif cur_batt < base_batt - 1.0 and base_batt > 0:
+        diffs.append(f"باتری {_fmt_fa(base_batt - cur_batt, 0)} کیلووات‌ساعت کمتر")
+    diff_line = "، ".join(diffs) if diffs else "هم‌رده با مبنای پایه"
+
+    if idx < 0.94:
+        return f"اقتصادی‌تر از پایه\n({diff_line})"
+    if idx <= 1.38:
+        return f"متعادل (بهینه خرید)\n({diff_line})"
+    return f"بالا (حداکثر ظرفیت)\n({diff_line})"
+
+
+def _match_scenario_for_col(col_name: str, scenario_list: list[dict]) -> dict | None:
+    s = str(col_name).strip()
+    for sr in scenario_list:
+        if str(sr.get("name", "")).strip() == s:
+            return sr
+    for sr in scenario_list:
+        head = str(sr.get("name", "")).split(":")[0].strip()
+        if head and s.startswith(head):
+            return sr
+    return None
 
 
 # ==================== MAIN CORPORATE PROPOSAL GENERATOR ====================
@@ -595,7 +800,7 @@ def build_persian_proposal_docx(
     chart_scenario_png: bytes | None = None,
     chart_24h_png: bytes | None = None,
 ) -> bytes:
-    """Build the corporate RAIMAX Persian multi-scenario technical proposal (.docx)."""
+    """Build the corporate RAIMAX Persian buyer-focused technical proposal (.docx)."""
     theme = THEMES.get(proposal_theme, THEMES["color_hatched"])
     white_rgb = RGBColor(0xFF, 0xFF, 0xFF)
     light_rgb = RGBColor(0xE2, 0xE8, 0xF0)
@@ -631,9 +836,10 @@ def build_persian_proposal_docx(
         header_center_title = f"پیشنهاد فنی سیستم {mode_fa}"
 
     hero_sub_title = (
-        f"سیستم {mode_fa} — {clean_title}" + (f" ({clean_client})" if (clean_client and clean_client not in clean_title) else "")
+        f"سیستم {mode_fa} — {clean_title}"
+        + (f" ({clean_client})" if (clean_client and clean_client not in clean_title) else "")
         if clean_title
-        else (f"سیستم {mode_fa} {clean_client}" if clean_client else f"طراحی، مقایسه سناریوها و مشخصات فنی سیستم {mode_fa}")
+        else (f"سیستم {mode_fa} {clean_client}" if clean_client else f"طراحی، مقایسه گزینه‌های اجرایی و مشخصات فنی سیستم {mode_fa}")
     )
     en_sub_line = f"{proposal_subtitle_en.strip() or 'TECHNICAL & ENGINEERING PROPOSAL'}   |   {brand_en} SOLAR SOLUTIONS"
 
@@ -668,22 +874,18 @@ def build_persian_proposal_docx(
         h_tbl.cell(0, ci).vertical_alignment = WD_ALIGN_VERTICAL.CENTER
         _set_cell_margins(h_tbl.cell(0, ci), top=50, bottom=50, left=80, right=80)
 
-    # Right cell (col 0 in RTL): Company Blue/Red Emblem
     p_lr = h_tbl.cell(0, 0).paragraphs[0]
     _set_para_rtl(p_lr, align=WD_ALIGN_PARAGRAPH.CENTER, space_before=0, space_after=0, line_spacing=1.0)
     p_lr.add_run().add_picture(_load_brand_asset("logo_company_right.png", _B64_LOGO_RIGHT), height=Cm(1.18))
 
-    # Center cell (col 1): Dynamic Project Title
     p_ht = h_tbl.cell(0, 1).paragraphs[0]
     _set_para_rtl(p_ht, align=WD_ALIGN_PARAGRAPH.CENTER, space_before=0, space_after=0, line_spacing=1.15)
     _add_run(p_ht, header_center_title, font_name=font_name, size_pt=9.8, bold=True, color=theme["text_navy"], rtl=True)
 
-    # Left cell (col 2): RAIMAX Logo + www.Payesh.energy
     p_ll = h_tbl.cell(0, 2).paragraphs[0]
     _set_para_rtl(p_ll, align=WD_ALIGN_PARAGRAPH.CENTER, space_before=0, space_after=0, line_spacing=1.0)
     p_ll.add_run().add_picture(_load_brand_asset("logo_raimax_left.png", _B64_LOGO_LEFT), width=Cm(3.25))
 
-    # Floating diagonal RAIMAX watermark centered behind every page
     _add_floating_watermark(header, _load_brand_asset("watermark_raimax.png", _B64_WATERMARK), width_cm=15.0)
 
     # ==================== RUNNING FOOTER (TEAL TOP RULE + CONTACT + DYNAMIC PAGE NUMBERS) ====================
@@ -712,7 +914,10 @@ def build_persian_proposal_docx(
 
     p_fc = f_tbl.cell(0, 1).paragraphs[0]
     _set_para_rtl(p_fc, align=WD_ALIGN_PARAGRAPH.CENTER, space_before=0, space_after=0)
-    _add_run(p_fc, f"{web_disp}   |   {email_disp}   |   {phone_disp}", font_name=font_name, size_pt=7.2, color=theme["text_muted"], rtl=False)
+    _add_run(
+        p_fc, f"{web_disp}   |   {email_disp}   |   {phone_disp}",
+        font_name=font_name, size_pt=7.2, color=theme["text_muted"], rtl=False, persian_digits=False,
+    )
 
     p_fl = f_tbl.cell(0, 2).paragraphs[0]
     _set_para_rtl(p_fl, align=WD_ALIGN_PARAGRAPH.LEFT, space_before=0, space_after=0)
@@ -744,7 +949,7 @@ def build_persian_proposal_docx(
 
     p_h3 = hero_top.add_paragraph()
     _set_para_rtl(p_h3, align=WD_ALIGN_PARAGRAPH.RIGHT, space_before=4, space_after=0, line_spacing=1.1)
-    _add_run(p_h3, en_sub_line, font_name=font_name, size_pt=8.6, bold=True, color=theme["text_hero_en"], rtl=False)
+    _add_run(p_h3, en_sub_line, font_name=font_name, size_pt=8.6, bold=True, color=theme["text_hero_en"], rtl=False, persian_digits=False)
 
     _set_row_height(hero_tbl.rows[1], 0.22, "exact")
     c_bar_right = hero_tbl.cell(1, 0)
@@ -773,25 +978,27 @@ def build_persian_proposal_docx(
         n_ats = int(meters_df["ATS"].astype(bool).sum()) if "ATS" in meters_df.columns else 0
         m_parts = []
         if n_3p > 0:
-            m_parts.append(f"{n_3p} کنتور سه‌فاز")
+            m_parts.append(f"{_fmt_fa(n_3p, 0)} کنتور سه‌فاز")
         if n_1p > 0:
-            m_parts.append(f"{n_1p} کنتور تک‌فاز")
-        meters_summary_str = " + ".join(m_parts) if m_parts else f"{n_meters} کنتور"
+            m_parts.append(f"{_fmt_fa(n_1p, 0)} کنتور تک‌فاز")
+        meters_summary_str = " + ".join(m_parts) if m_parts else f"{_fmt_fa(n_meters, 0)} کنتور"
         if n_ats > 0:
-            meters_summary_str += f" ({n_ats} کنتور تحت پوشش ATS)"
+            meters_summary_str += f" ({_fmt_fa(n_ats, 0)} کنتور تحت پوشش کلید انتقال خودکار ATS)"
 
-    pkg_summary_parts = [f"اینورتر {proposed_inv_kw:g} kW {phase_short}"]
+    pkg_summary_parts = [f"اینورتر {_fmt_fa(proposed_inv_kw, 1)} کیلووات {phase_short}"]
     if not is_no_batt:
-        pkg_summary_parts.append(f"باتری {installed_kwh:.1f} kWh ({batt_voltage:g}V)")
+        pkg_summary_parts.append(f"باتری {_fmt_fa(installed_kwh, 1)} کیلووات‌ساعت ({_fmt_fa(batt_voltage, 1)} ولت)")
     if not is_no_pv:
-        pkg_summary_parts.append(f"{installed_panels} پنل {panel_watt:g}W ({installed_pv_kwp:.2f} kWp)")
+        pkg_summary_parts.append(
+            f"{_fmt_fa(installed_panels, 0)} پنل {_fmt_fa(panel_watt, 0)} وات ({_fmt_fa(installed_pv_kwp, 1)} کیلووات‌پیک)"
+        )
     pkg_summary_line = f"{mode_fa} ({phase_fa}) — " + " + ".join(pkg_summary_parts)
 
     doc_num_date = []
     if proposal_number.strip():
         doc_num_date.append(f"شماره سند: {proposal_number.strip()}")
     if proposal_date.strip():
-        doc_num_date.append(f"تاریخ ارائه: {proposal_date.strip()}")
+        doc_num_date.append(f"تاریخ ارائه: {_to_fa_digits(proposal_date.strip(), convert_all=True)}")
     doc_num_date_str = "     |     ".join(doc_num_date) if doc_num_date else "—"
 
     client_rows = [
@@ -813,21 +1020,21 @@ def build_persian_proposal_docx(
 
     for ri, (lbl, val) in enumerate(client_rows):
         _set_row_cant_split(c_tbl.rows[ri])
-        _set_row_height(c_tbl.rows[ri], 0.72, "atLeast")
+        _set_row_height(c_tbl.rows[ri], 0.70, "atLeast")
         c_tbl.cell(ri, 0).width = Cm(4.8)
         c_tbl.cell(ri, 1).width = Cm(13.2)
         _write_cell(
-            c_tbl.cell(ri, 0), lbl, font_name, size_pt=8.5, bold=True,
+            c_tbl.cell(ri, 0), lbl, font_name, size_pt=8.4, bold=True,
             color=theme["text_navy"], align=WD_ALIGN_PARAGRAPH.RIGHT,
-            fill_hex=theme["label_bg"], margins=(65, 65, 110, 120),
+            fill_hex=theme["label_bg"], margins=(60, 60, 110, 120),
         )
         _write_cell(
-            c_tbl.cell(ri, 1), val, font_name, size_pt=8.5, bold=(ri in (0, len(client_rows) - 2)),
+            c_tbl.cell(ri, 1), val, font_name, size_pt=8.4, bold=(ri == 0),
             color=theme["text_dark"], align=WD_ALIGN_PARAGRAPH.RIGHT,
-            fill_hex="FFFFFF" if ri % 2 == 0 else theme["zebra"], margins=(65, 65, 110, 120),
+            fill_hex="FFFFFF" if ri % 2 == 0 else theme["zebra"], margins=(60, 60, 110, 120),
         )
 
-    # ==================== 4 EXECUTIVE KPI CARDS (PAGE 1) ====================
+    # ==================== 4 EXECUTIVE KPI CARDS (PAGE 1 — NON-BOLD PERSIAN DIGITS) ====================
     sp1 = doc.add_paragraph()
     sp1.paragraph_format.space_before = Pt(4)
     sp1.paragraph_format.space_after = Pt(2)
@@ -837,40 +1044,46 @@ def build_persian_proposal_docx(
     ph_cap_max = proposed_inv_kw * phase_share_ratio if ac_is_3p else proposed_inv_kw
     dc_ac_live = (installed_pv_kwp / proposed_inv_kw) if (not is_no_pv and proposed_inv_kw > 0) else 0.0
 
+    kpi_inv_big = f"{_fmt_fa(proposed_inv_kw, 1)} کیلووات {phase_short}"
     kpi_inv_sub = (
-        f"سقف هجومی ایمن: {surge_cap_kw:.1f} kW\nتا {ph_cap_max:.1f} kW روی هر فاز"
+        f"سقف هجومی: {_fmt_fa(surge_cap_kw, 1)} کیلووات\nسقف هر فاز: تا {_fmt_fa(ph_cap_max, 1)} کیلووات"
         if ac_is_3p
-        else f"سقف هجومی ایمن: {surge_cap_kw:.1f} kW\nخروجی ۲۳۰ ولت تک‌فاز"
+        else f"سقف هجومی: {_fmt_fa(surge_cap_kw, 1)} کیلووات\nخروجی ۲۳۰ ولت تک‌فاز"
     )
-    kpi_batt_big = "بدون باتری" if is_no_batt else f"{installed_kwh:.1f} kWh ({batt_voltage:g}V)"
+    kpi_batt_big = "بدون باتری" if is_no_batt else f"{_fmt_fa(installed_kwh, 1)} کیلووات‌ساعت"
     kpi_batt_sub = (
         "معماری متصل به شبکه\n(On-Grid)"
         if is_no_batt
-        else f"انرژی خالص AC: {usable_ac_kwh:.1f} kWh\nظرفیت: {batt_ah:.0f} Ah"
+        else f"انرژی خالص: {_fmt_fa(usable_ac_kwh, 1)} کیلووات‌ساعت\nولتاژ {_fmt_fa(batt_voltage, 1)} ولت ({_fmt_fa(batt_ah, 0)} آمپرساعت)"
     )
-    kpi_pv_big = "بدون پنل (UPS)" if is_no_pv else f"{installed_panels} × {panel_watt:g}W"
-    str_note = f"{total_strings} استرینگ {panels_per_string} تایی" if (total_strings > 0 and panels_per_string > 0) else "چیدمان استاندارد MPPT"
+    kpi_pv_big = "بدون پنل (UPS)" if is_no_pv else f"{_fmt_fa(installed_panels, 0)} پنل {_fmt_fa(panel_watt, 0)} وات"
+    str_note = (
+        f"{_fmt_fa(total_strings, 0)} استرینگ {_fmt_fa(panels_per_string, 0)} تایی"
+        if (total_strings > 0 and panels_per_string > 0)
+        else "چیدمان استاندارد MPPT"
+    )
     kpi_pv_sub = (
         "شارژ از برق شهر\nبدون نیاز به فضای بام"
         if is_no_pv
-        else f"توان نصبی: {installed_pv_kwp:.2f} kWp\n{str_note}"
+        else f"توان نصبی: {_fmt_fa(installed_pv_kwp, 1)} کیلووات‌پیک\n{str_note}"
     )
     if is_no_pv:
         kpi_4_title = "دوام تخمینی در قطعی"
-        kpi_4_big = f"حدود {autonomy_h:.1f} ساعت" if autonomy_h > 0 else "بر اساس بار"
-        kpi_4_sub = f"پشتیبانی بار اضطراری\nشارژ مجدد از شبکه"
+        kpi_4_big = f"حدود {_fmt_fa(autonomy_h, 1)} ساعت" if autonomy_h > 0 else "متناسب با بار"
+        kpi_4_sub = "پشتیبانی بارهای اضطراری\nشارژ مجدد از برق شهر"
     else:
         kpi_4_title = "تولید روزانه تخمینی"
         kpi_4_big = (
-            f"{daily_gen_min_kwh:.0f} تا {daily_gen_max_kwh:.0f} kWh"
+            f"{_fmt_fa(daily_gen_min_kwh, 0)} تا {_fmt_fa(daily_gen_max_kwh, 0)} کیلووات‌ساعت"
             if daily_gen_max_kwh > 0
-            else f"{installed_pv_kwp * 3.5:.0f} kWh/روز"
+            else f"حدود {_fmt_fa(installed_pv_kwp * 3.5, 0)} کیلووات‌ساعت"
         )
-        roof_txt = f"بام پرگولا: ~{pergola_roof_m2:.0f} m²" if pergola_roof_m2 > 0 else "تأمین مصرف روز + شارژ"
-        kpi_4_sub = f"{roof_txt}\nنسبت DC/AC برابر {dc_ac_live:.2f}"
+        roof_txt = f"بام پرگولا: حدود {_fmt_fa(pergola_roof_m2, 0)} مترمربع" if pergola_roof_m2 > 0 else "تأمین مصرف روز + شارژ"
+        aut_line = f"دوام تخمینی باتری: حدود {_fmt_fa(autonomy_h, 1)} ساعت" if (not is_no_batt and autonomy_h > 0) else f"نسبت DC/AC برابر {_fmt_fa(dc_ac_live, 2)}"
+        kpi_4_sub = f"{roof_txt}\n{aut_line}"
 
     kpi_cards = [
-        ("اینورتر مرکزی پیشنهادی", f"{proposed_inv_kw:g} kW {phase_short}", kpi_inv_sub, theme["accent"], theme["accent_soft"], theme["text_accent"]),
+        ("اینورتر مرکزی پیشنهادی", kpi_inv_big, kpi_inv_sub, theme["accent"], theme["accent_soft"], theme["text_accent"]),
         ("بانک باتری ذخیره انرژی", kpi_batt_big, kpi_batt_sub, theme["primary"], theme["blue_soft"], theme["text_navy"]),
         ("آرایه پنل خورشیدی", kpi_pv_big, kpi_pv_sub, theme["accent"], theme["accent_soft"], theme["text_accent"]),
         (kpi_4_title, kpi_4_big, kpi_4_sub, theme["primary"], theme["blue_soft"], theme["text_navy"]),
@@ -887,225 +1100,241 @@ def build_persian_proposal_docx(
         cell.width = Cm(4.5)
         cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
         _set_cell_shd(cell, fill_bg)
-        _set_cell_margins(cell, top=90, bottom=85, left=70, right=70)
+        _set_cell_margins(cell, top=85, bottom=80, left=65, right=65)
         _set_cell_borders(cell, top=("18", top_col), bottom=("4", theme["border"]), left=("4", theme["border"]), right=("4", theme["border"]))
 
         p1 = cell.paragraphs[0]
         _set_para_rtl(p1, align=WD_ALIGN_PARAGRAPH.CENTER, space_before=0, space_after=3)
         _add_run(p1, k_title, font_name=font_name, size_pt=7.7, bold=True, color=theme["text_muted"], rtl=True)
 
+        # Non-bold Persian numbers for clean modern executive look
         p2 = cell.add_paragraph()
         _set_para_rtl(p2, align=WD_ALIGN_PARAGRAPH.CENTER, space_before=1, space_after=3)
-        _add_run(p2, k_big, font_name=font_name, size_pt=10.8, bold=True, color=big_rgb, rtl=True)
+        _add_run(p2, k_big, font_name=font_name, size_pt=10.4, bold=False, color=big_rgb, rtl=True)
 
         p3 = cell.add_paragraph()
-        _set_para_rtl(p3, align=WD_ALIGN_PARAGRAPH.CENTER, space_before=1, space_after=0, line_spacing=1.15)
+        _set_para_rtl(p3, align=WD_ALIGN_PARAGRAPH.CENTER, space_before=1, space_after=0, line_spacing=1.16)
         _add_run(p3, k_sub, font_name=font_name, size_pt=7.2, bold=False, color=theme["text_dark"], rtl=True)
 
-    # ==================== SECTION 1: EXECUTIVE ARCHITECTURE SUMMARY (PAGE 1) ====================
-    _add_section_heading(doc, "۱. خلاصه راهکار مهندسی و معماری مصوب سیستم", font_name, theme)
+    # ==================== SECTION 1: EXECUTIVE ARCHITECTURE & BUYER VALUE (PAGE 1) ====================
+    _add_section_heading(doc, "۱. خلاصه راهکار مهندسی و مزایای کلیدی برای کارفرما", font_name, theme)
 
     if n_meters > 1 and n_ats > 0:
         _add_bullet(
             doc,
-            f"استقلال کامل {n_meters} کنتور در حالت عادی و انتقال خودکار ATS",
-            f"هنگام وصل بودن برق شهر، هر کنتور به‌صورت مستقل تغذیه می‌شود و در لحظه قطعی برق، تابلوی ATS ({'چهارپل 3P+N' if ac_is_3p else 'دوپل 1P+N'}) مدارهای اضطراری را ایمن و بدون تداخل نول به اینورتر مرکزی منتقل می‌کند.",
+            f"استقلال کامل {_fmt_fa(n_meters, 0)} کنتور در حالت عادی و قطع برق بی‌دغدغه",
+            f"در شرایط عادی هر کنتور به‌صورت مستقل از شبکه تغذیه می‌شود (بدون تداخل قبوض) و در لحظه قطعی برق، تابلوی انتقال خودکار ATS ({'چهارپل 3P+N' if ac_is_3p else 'دوپل 1P+N'}) مدارهای اضطراری را ایمن و بدون ریسک نول مشترک به اینورتر مرکزی متصل می‌کند.",
             font_name,
             theme,
         )
     else:
         _add_bullet(
             doc,
-            "اینورتر مرکزی و حفاظت بار اضطراری",
-            f"تأمین توان مطمئن با اینورتر {proposed_inv_kw:g} کیلووات ({phase_fa}) دارای سقف هجومی {surge_cap_kw:.1f} kW و کلید انتقال خودکار (ATS) جهت سوئیچ سریع در زمان قطعی برق شهر.",
+            "تأمین برق مطمئن و حفاظت تجهیزات حساس",
+            f"تأمین توان پیوسته با اینورتر {_fmt_fa(proposed_inv_kw, 1)} کیلووات ({phase_fa}) دارای سقف تحمل هجومی {_fmt_fa(surge_cap_kw, 1)} کیلووات و سوئیچ خودکار ATS در زمان قطعی برق شهر.",
             font_name,
             theme,
         )
 
     if not is_no_batt:
-        aut_txt = f" با دوام تخمینی حدود {autonomy_h:.1f} ساعت در بار هم‌زمان اضطراری" if autonomy_h > 0 else ""
+        aut_txt = f" و دوام تخمینی حدود {_fmt_fa(autonomy_h, 1)} ساعت در بار هم‌زمان اضطراری" if autonomy_h > 0 else ""
         _add_bullet(
             doc,
-            "بانک باتری ذخیره انرژی",
-            f"بانک باتری {installed_kwh:.1f} کیلووات‌ساعت در ولتاژ {batt_voltage:g}V ({batt_ah:.0f} Ah) با حدود {usable_ac_kwh:.1f} kWh انرژی قابل استفاده AC{aut_txt}.",
+            "ذخیره‌سازی انرژی با راندمان بالا و طول عمر بالا",
+            f"بانک باتری لیتیومی {_fmt_fa(installed_kwh, 1)} کیلووات‌ساعت در ولتاژ {_fmt_fa(batt_voltage, 1)} ولت ({_fmt_fa(batt_ah, 0)} آمپرساعت) با حدود {_fmt_fa(usable_ac_kwh, 1)} کیلووات‌ساعت انرژی قابل استفاده{aut_txt}.",
             font_name,
             theme,
         )
     if not is_no_pv:
-        cable_note = f" به همراه {included_solar_cable_m} متر کابل خورشیدی استاندارد" if included_solar_cable_m > 0 else ""
-        roof_note = f" (فضای بام موردنیاز با سازه پرگولا حدود {pergola_roof_m2:.0f} مترمربع)" if pergola_roof_m2 > 0 else ""
+        cable_note = f" به همراه {_fmt_fa(included_solar_cable_m, 0)} متر کابل خورشیدی استاندارد" if included_solar_cable_m > 0 else ""
+        roof_note = f" (نیاز فضایی بام با سازه پرگولا حدود {_fmt_fa(pergola_roof_m2, 0)} مترمربع)" if pergola_roof_m2 > 0 else ""
         _add_bullet(
             doc,
-            "آرایه پنل خورشیدی و تولید روزانه",
-            f"نصب {installed_panels} پنل {panel_watt:g} وات (جمعاً {installed_pv_kwp:.2f} kWp) با تولید روزانه تخمینی {daily_gen_min_kwh:.0f} تا {daily_gen_max_kwh:.0f} kWh/روز{roof_note}{cable_note}.",
+            "تولید برق خورشیدی روزانه و کاهش وابستگی به شبکه",
+            f"نصب {_fmt_fa(installed_panels, 0)} پنل {_fmt_fa(panel_watt, 0)} وات (جمعاً {_fmt_fa(installed_pv_kwp, 1)} کیلووات‌پیک) با تولید روزانه تخمینی {_fmt_fa(daily_gen_min_kwh, 0)} تا {_fmt_fa(daily_gen_max_kwh, 0)} کیلووات‌ساعت در روز{roof_note}{cable_note}.",
             font_name,
             theme,
         )
     if excluded_loads_fa.strip():
         _add_bullet(
             doc,
-            "بارهای خارج از مدار اضطراری",
-            f"{excluded_loads_fa.strip()} (تغذیه صرفاً از برق شهر جهت بهینه‌سازی ظرفیت تجهیزات و افزایش دوام باتری).",
+            "مدیریت هوشمند هزینه با جداسازی بارهای غیرضروری",
+            f"بارهای «{excluded_loads_fa.strip()}» روی برق شهر باقی می‌مانند تا از بزرگ‌شدن غیرضروری ظرفیت اینورتر و باتری (و تحمیل هزینه اضافه خرید) جلوگیری شود.",
             font_name,
             theme,
         )
 
-    # ==================== PAGE 2: COMPARATIVE SCENARIOS & SIMULTANEOUS LOAD MATRIX ====================
-    active_scenarios = ups_results if (is_no_pv and ups_results) else scenario_results
-    if include_scenarios and active_scenarios:
-        doc.add_page_break()
-        sec2_title = (
-            "۲. مقایسه جامع سناریوهای مستقل UPS (بدون پنل خورشیدی)"
-            if (is_no_pv and ups_results)
-            else "۲. مقایسه جامع سناریوهای مهندسی و پکیج پیشنهادی شرکت"
+    # ==================== PAGE 2: BUYER DECISION GUIDE (UNIFIED MATRIX + COST IMPACT + SCOPE) ====================
+    active_scenarios = ups_results if (is_no_pv and ups_results) else (scenario_results or [])
+    has_sim_table = bool(include_scenarios and simultaneous_df is not None and not simultaneous_df.empty)
+    has_ups_only_table = bool(include_scenarios and is_no_pv and ups_results and not has_sim_table)
+
+    doc.add_page_break()
+    sec_num = 2
+
+    if has_sim_table:
+        _add_section_heading(
+            doc,
+            "۲. راهنمای انتخاب پکیج: اثر افزودن بارهای سنگین بر ظرفیت دستگاه‌ها و هزینه سرمایه‌گذاری",
+            font_name,
+            theme,
         )
-        _add_section_heading(doc, sec2_title, font_name, theme)
+        sec_num = 3
+
         p_s2 = doc.add_paragraph()
         _set_para_rtl(p_s2, align=WD_ALIGN_PARAGRAPH.RIGHT, space_before=1, space_after=5)
         _add_run(
             p_s2,
-            "به‌منظور تصمیم‌گیری شفاف میان هزینه سرمایه‌گذاری و سطح آسایش در زمان قطعی برق، مشخصات کلیدی سناریوهای محاسباتی و پیشنهاد شرکت در جدول زیر مقایسه شده است:",
-            font_name=font_name, size_pt=8.4, color=theme["text_dark"],
-        )
-
-        n_sc = len(active_scenarios)
-        col_headers = ["شاخص تصمیم‌گیری"]
-        hl_cols: set[int] = set()
-        for ci, sr in enumerate(active_scenarios, start=1):
-            h_txt, is_hl = _fa_scenario_header(sr)
-            col_headers.append(h_txt)
-            if is_hl:
-                hl_cols.add(ci)
-
-        def _fmt_phase_cap(r: dict) -> str:
-            ikw = float(r.get("proposed_inv_kw", 0.0))
-            if ac_is_3p:
-                return f"{ikw * phase_share_ratio:.1f} kW هر فاز\n(متعادل: {ikw / 3.0:.1f} kW)"
-            return f"{ikw:.1f} kW تک‌فاز"
-
-        def _fmt_batt(r: dict) -> str:
-            bk = float(r.get("req_batt_kwh", 0.0))
-            if bk <= 0:
-                return "ندارد (On-Grid)"
-            usable = bk * dod * batt_eff * inv_eff
-            return f"{bk:.1f} kWh ({float(r.get('req_batt_ah', 0)):.0f} Ah)\nقابل استفاده AC: {usable:.1f} kWh"
-
-        def _fmt_aut(r: dict) -> str:
-            bk = float(r.get("req_batt_kwh", 0.0))
-            eff = float(r.get("effective_kw", 0.0))
-            if bk <= 0 or eff <= 0:
-                return "—"
-            usable = bk * dod * batt_eff * inv_eff
-            return f"حدود {usable / eff:.1f} ساعت\n(در بار هم‌زمان {eff:.1f} kW)"
-
-        comp_rows = [
-            ("اینورتر استاندارد پیشنهادی", lambda r: f"{float(r['proposed_inv_kw']):g} kW {phase_short}\nسقف هجومی: {float(r['proposed_inv_kw']) * inv_surge_factor:.1f} kW"),
-            ("سقف توان هر فاز اینورتر", _fmt_phase_cap),
-            ("ظرفیت بانک باتری", _fmt_batt),
-            ("آرایه پنل خورشیدی", lambda r: "بدون پنل (UPS)" if r.get("is_no_pv") else f"{int(r.get('installed_panels', 0))} × {float(r.get('panel_watt', 0)):g}W\n({float(r.get('installed_pv_kwp', 0)):.2f} kWp)"),
-            ("تولید روزانه و نسبت DC/AC", lambda r: "بدون پنل (UPS)" if r.get("is_no_pv") else f"{float(r['pv_daily_gen_kwh']):.1f} kWh/روز\n(DC/AC: {float(r['dc_ac_ratio']):.2f})"),
-            ("فضای بام (تخت / پرگولا)", lambda r: "0 m²" if r.get("is_no_pv") else f"تخت: {float(r['req_roof_m2']):.0f} m²\nپرگولا: ~{float(r['req_roof_m2']) / 1.85 * 1.15:.0f} m²"),
-            ("بار متصل / هم‌زمان و پیک هجومی", lambda r: f"{float(r['running_kw']):.1f} / {float(r['effective_kw']):.1f} kW\nپیک هجومی: {float(r['peak_surge_kw']):.1f} kW"),
-            ("دوام تخمینی باتری (بار هم‌زمان)", _fmt_aut),
-            ("معیار تعیین‌کننده ظرفیت", lambda r: _localize_snippet(r.get("inv_driver", ""))),
-        ]
-
-        sc_tbl = doc.add_table(rows=len(comp_rows) + 1, cols=n_sc + 1)
-        _set_table_rtl(sc_tbl)
-        sc_tbl.autofit = False
-        _set_table_borders(sc_tbl, border_color=theme["border"], sz="4")
-        _set_row_header(sc_tbl.rows[0])
-
-        w_m = Cm(4.4)
-        w_s = Cm(round((18.0 - 4.4) / max(1, n_sc), 2))
-        for ci, h_txt in enumerate(col_headers):
-            sc_tbl.cell(0, ci).width = w_m if ci == 0 else w_s
-            _write_cell(
-                sc_tbl.cell(0, ci), h_txt, font_name, size_pt=8.0, bold=True,
-                color=white_rgb, fill_hex=theme["accent"] if ci in hl_cols else theme["primary"],
-            )
-
-        for ri, (m_lbl, fn) in enumerate(comp_rows, start=1):
-            _set_row_cant_split(sc_tbl.rows[ri])
-            base_bg = theme["zebra"] if ri % 2 == 1 else "FFFFFF"
-            sc_tbl.cell(ri, 0).width = w_m
-            _write_cell(
-                sc_tbl.cell(ri, 0), m_lbl, font_name, size_pt=7.9, bold=True,
-                color=theme["text_navy"], align=WD_ALIGN_PARAGRAPH.RIGHT, fill_hex=base_bg,
-            )
-            for ci, sr in enumerate(active_scenarios, start=1):
-                sc_tbl.cell(ri, ci).width = w_s
-                is_hl = ci in hl_cols
-                _write_cell(
-                    sc_tbl.cell(ri, ci), fn(sr), font_name, size_pt=7.8,
-                    bold=(is_hl and ri in (1, 3)),
-                    color=theme["text_navy"] if is_hl else theme["text_dark"],
-                    align=WD_ALIGN_PARAGRAPH.CENTER,
-                    fill_hex=theme["accent_soft"] if is_hl else base_bg,
-                )
-
-    # ==================== SECTION 3: SIMULTANEOUS LOAD VS INVERTER MATRIX ====================
-    if include_scenarios and simultaneous_df is not None and not simultaneous_df.empty:
-        _add_section_heading(doc, "۳. مقایسه توان لحظه‌ای واقعی ساختمان با ظرفیت اینورتر (در زمان قطعی برق)", font_name, theme)
-        p_s3 = doc.add_paragraph()
-        _set_para_rtl(p_s3, align=WD_ALIGN_PARAGRAPH.RIGHT, space_before=1, space_after=4)
-        _add_run(
-            p_s3,
-            "جدول زیر رفتار اینورتر هر سناریو را در حالات مختلف هم‌زمانی بارها در لحظه قطعی برق شهر نشان می‌دهد:",
+            "هرچه تعداد وسایل سنگین روشن هم‌زمان در قطعی برق بیشتر باشد، ظرفیت اینورتر و بانک باتری — و به‌تبع آن هزینه سرمایه‌گذاری — افزایش می‌یابد. جدول زیر به‌صورت شفاف نشان می‌دهد هر گزینه کدام سطح از مصرف ساختمان را پوشش می‌دهد:",
             font_name=font_name, size_pt=8.3, color=theme["text_dark"],
         )
 
         sim_cols = list(simultaneous_df.columns)
-        sim_tbl = doc.add_table(rows=len(simultaneous_df) + 1, cols=len(sim_cols))
+        n_cols = len(sim_cols)
+        scen_cols = sim_cols[2:]
+        matched_scens = [_match_scenario_for_col(cn, active_scenarios) for cn in scen_cols]
+        base_scen = matched_scens[0] if (matched_scens and matched_scens[0] is not None) else (active_scenarios[0] if active_scenarios else None)
+
+        # Skip raw row 0 ("Inverter Continuous / Per-Phase Cap") from simultaneous_df because we present 4 clean buyer rows at top!
+        sim_body_rows = []
+        for idx_r, (_, srow) in enumerate(simultaneous_df.iterrows()):
+            first_txt = str(srow[sim_cols[0]])
+            if idx_r == 0 and ("Inverter Continuous" in first_txt or "Per-Phase Cap" in first_txt):
+                continue
+            sim_body_rows.append(srow)
+
+        # Build unified table: 1 header + 4 compact buyer-spec rows + N color/hatched outage-load rows
+        has_specs = any(m is not None for m in matched_scens)
+        n_spec_rows = 4 if has_specs else 0
+        total_rows = 1 + n_spec_rows + len(sim_body_rows)
+
+        sim_tbl = doc.add_table(rows=total_rows, cols=n_cols)
         _set_table_rtl(sim_tbl)
         sim_tbl.autofit = False
         _set_table_borders(sim_tbl, border_color=theme["border"], sz="4")
         _set_row_header(sim_tbl.rows[0])
 
-        w_c0, w_c1 = Cm(4.9), Cm(2.8)
-        w_cs = Cm(round((18.0 - 7.7) / max(1, len(sim_cols) - 2), 2))
+        w_c0, w_c1 = Cm(5.0), Cm(2.7)
+        w_cs = Cm(round((18.0 - 7.7) / max(1, n_cols - 2), 2))
         sim_hl: set[int] = set()
 
+        # Header Row
         for ci, col_n in enumerate(sim_cols):
             sim_tbl.cell(0, ci).width = w_c0 if ci == 0 else (w_c1 if ci == 1 else w_cs)
             if ci == 0:
-                ht = "حالت مصرف هم‌زمان در قطعی برق"
+                ht = "مشخصات پکیج و حالات مصرف هم‌زمان"
             elif ci == 1:
-                ht = "توان لحظه‌ای\n(kW / kVA)"
+                ht = "توان لحظه‌ای\nساختمان"
             elif str(col_n).startswith("Company Proposal"):
                 sim_hl.add(ci)
-                ht = "پیشنهاد اصلی شرکت ★"
+                ht = "پیشنهاد اصلی شرکت ★\n(بهینه خرید)"
             elif str(col_n).startswith("Scenario A"):
-                ht = "سناریو A\n(مرجع پایه)"
+                ht = "گزینه اقتصادی (A)\nبارهای ضروری"
             elif str(col_n).startswith("Scenario B"):
-                ht = "سناریو B\n(تمام‌بار DOL)"
+                ht = "گزینه تمام‌بار (B)\nحداکثر آسایش"
             elif str(col_n).startswith("Scenario C"):
-                ht = "سناریو C\n(سافت‌استارتر)"
+                ht = "گزینه تمام‌بار (C)\nبا سافت‌استارتر"
             else:
-                ht = str(col_n)
+                ht = _to_fa_digits(str(col_n))
             _write_cell(
                 sim_tbl.cell(0, ci), ht, font_name, size_pt=7.9, bold=True,
                 color=white_rgb, fill_hex=theme["accent"] if ci in sim_hl else theme["primary"],
+                margins=(65, 65, 70, 70),
             )
 
-        for ri, (_, srow) in enumerate(simultaneous_df.iterrows(), start=1):
-            _set_row_cant_split(sim_tbl.rows[ri])
-            base_bg = theme["zebra"] if ri % 2 == 1 else "FFFFFF"
+        cur_row = 1
+
+        # Top 4 Compact Equipment & Cost-Impact Rows
+        if has_specs and base_scen is not None:
+            def _spec_inv(sr: dict | None) -> str:
+                if not sr:
+                    return "—"
+                ikw = float(sr.get("proposed_inv_kw", 0.0))
+                if ac_is_3p:
+                    return f"{_fmt_fa(ikw, 1)} کیلووات {phase_short}\n(سقف هر فاز تا {_fmt_fa(ikw * phase_share_ratio, 1)} کیلووات)"
+                return f"{_fmt_fa(ikw, 1)} کیلووات تک‌فاز\n(سقف هجومی {_fmt_fa(ikw * inv_surge_factor, 1)} کیلووات)"
+
+            def _spec_batt(sr: dict | None) -> str:
+                if not sr:
+                    return "—"
+                bk = float(sr.get("req_batt_kwh", 0.0))
+                if bk <= 0:
+                    return "بدون باتری\n(متصل به شبکه)"
+                usable = bk * dod * batt_eff * inv_eff
+                eff = float(sr.get("effective_kw", 0.0))
+                aut_str = f"دوام حدود {_fmt_fa(usable / eff, 1)} ساعت" if eff > 0 else f"خالص {_fmt_fa(usable, 1)} کیلووات‌ساعت"
+                return f"{_fmt_fa(bk, 1)} کیلووات‌ساعت\n({aut_str})"
+
+            def _spec_pv(sr: dict | None) -> str:
+                if not sr:
+                    return "—"
+                if sr.get("is_no_pv") or int(sr.get("installed_panels", 0)) <= 0:
+                    return "بدون پنل خورشیدی\n(شارژ از برق شهر)"
+                n_p = int(sr.get("installed_panels", 0))
+                pw = float(sr.get("panel_watt", 0.0))
+                gen = float(sr.get("pv_daily_gen_kwh", 0.0))
+                return f"{_fmt_fa(n_p, 0)} پنل {_fmt_fa(pw, 0)} وات\n(تولید ~{_fmt_fa(gen, 1)} کیلووات‌ساعت/روز)"
+
+            def _spec_cost(sr: dict | None) -> str:
+                if not sr:
+                    return "—"
+                return _compute_relative_investment_label(sr, base_scen)
+
+            spec_defs = [
+                ("ظرفیت اینورتر پیشنهادی", "تجهیزات", _spec_inv),
+                ("ظرفیت باتری و دوام تخمینی", "ذخیره‌ساز", _spec_batt),
+                ("آرایه پنل و تولید روزانه", "تولید برق", _spec_pv),
+                ("سطح سرمایه‌گذاری نسبی", "اثر بر قیمت", _spec_cost),
+            ]
+            for s_lbl, s_tag, s_fn in spec_defs:
+                _set_row_cant_split(sim_tbl.rows[cur_row])
+                sim_tbl.cell(cur_row, 0).width = w_c0
+                sim_tbl.cell(cur_row, 1).width = w_c1
+                _write_cell(
+                    sim_tbl.cell(cur_row, 0), s_lbl, font_name, size_pt=7.8, bold=True,
+                    color=theme["text_navy"], align=WD_ALIGN_PARAGRAPH.RIGHT, fill_hex=theme["spec_bg"],
+                    margins=(55, 55, 80, 85),
+                )
+                _write_cell(
+                    sim_tbl.cell(cur_row, 1), s_tag, font_name, size_pt=7.4, bold=False,
+                    color=theme["text_muted"], align=WD_ALIGN_PARAGRAPH.CENTER, fill_hex=theme["spec_bg"],
+                    margins=(55, 55, 60, 60),
+                )
+                for idx_s, sr in enumerate(matched_scens):
+                    ci = idx_s + 2
+                    sim_tbl.cell(cur_row, ci).width = w_cs
+                    is_hl = ci in sim_hl
+                    _write_cell(
+                        sim_tbl.cell(cur_row, ci),
+                        s_fn(sr),
+                        font_name,
+                        size_pt=7.6,
+                        bold=False,  # Numbers & spec rows stay clean non-bold!
+                        color=theme["text_navy"] if is_hl else theme["text_dark"],
+                        align=WD_ALIGN_PARAGRAPH.CENTER,
+                        fill_hex=theme["accent_soft"] if is_hl else theme["spec_bg"],
+                        margins=(55, 55, 65, 65),
+                    )
+                cur_row += 1
+
+        # Color + Hatched Simultaneous Outage Load Rows
+        for r_i, srow in enumerate(sim_body_rows):
+            _set_row_cant_split(sim_tbl.rows[cur_row])
+            base_bg = theme["zebra"] if r_i % 2 == 1 else "FFFFFF"
             for ci, col_n in enumerate(sim_cols):
-                sim_tbl.cell(ri, ci).width = w_c0 if ci == 0 else (w_c1 if ci == 1 else w_cs)
+                sim_tbl.cell(cur_row, ci).width = w_c0 if ci == 0 else (w_c1 if ci == 1 else w_cs)
                 raw_v = str(srow[col_n])
                 if ci == 0:
                     _write_cell(
-                        sim_tbl.cell(ri, ci), _localize_snippet(raw_v), font_name,
-                        size_pt=7.8, bold=(ri == 1),
-                        color=theme["text_navy"] if ri == 1 else theme["text_dark"],
-                        align=WD_ALIGN_PARAGRAPH.RIGHT, fill_hex=base_bg,
+                        sim_tbl.cell(cur_row, ci), _persianize_sim_condition(raw_v, seq_num=r_i + 1), font_name,
+                        size_pt=7.8, bold=False, color=theme["text_dark"],
+                        align=WD_ALIGN_PARAGRAPH.RIGHT, fill_hex=base_bg, margins=(55, 55, 80, 85),
                     )
                 elif ci == 1:
                     _write_cell(
-                        sim_tbl.cell(ri, ci), raw_v, font_name, size_pt=7.8,
-                        color=theme["text_dark"], align=WD_ALIGN_PARAGRAPH.CENTER,
-                        fill_hex=base_bg, rtl=False,
+                        sim_tbl.cell(cur_row, ci), _persianize_load_value(raw_v), font_name,
+                        size_pt=7.6, bold=False, color=theme["text_dark"],
+                        align=WD_ALIGN_PARAGRAPH.CENTER, fill_hex=base_bg, margins=(55, 55, 60, 60),
                     )
                 else:
                     disp, kind = _format_sim_status_fa(raw_v)
@@ -1122,30 +1351,157 @@ def build_persian_proposal_docx(
                         s_val, s_col, s_fill = ("clear", "auto", theme["accent_soft"] if ci in sim_hl else base_bg)
                         txt_c = theme["text_navy"] if ci in sim_hl else theme["text_dark"]
 
+                    # Bold ONLY the short Persian status icon/word (line 0); percentages on line 1 stay regular non-bold!
                     _write_cell(
-                        sim_tbl.cell(ri, ci), disp, font_name, size_pt=7.6,
-                        bold=(kind != "neutral" or ri == 1), color=txt_c,
+                        sim_tbl.cell(cur_row, ci), disp, font_name, size_pt=7.6,
+                        bold=True, bold_first_line_only=True, color=txt_c,
                         align=WD_ALIGN_PARAGRAPH.CENTER, fill_hex=s_fill,
-                        shd_val=s_val, pattern_color=s_col,
+                        shd_val=s_val, pattern_color=s_col, margins=(55, 55, 60, 60),
                     )
+            cur_row += 1
 
         p_leg = doc.add_paragraph()
         _set_para_rtl(p_leg, align=WD_ALIGN_PARAGRAPH.RIGHT, space_before=3, space_after=5)
-        _add_run(p_leg, theme["legend"], font_name=font_name, size_pt=7.5, bold=True, color=theme["text_muted"])
+        _add_run(p_leg, theme["legend"], font_name=font_name, size_pt=7.4, bold=True, color=theme["text_muted"])
 
+        # Dynamic Buyer Decision & Cost-Tradeoff Callout Box
+        scen_a = active_scenarios[0] if len(active_scenarios) >= 1 else None
+        scen_b = next((x for x in active_scenarios if str(x.get("name", "")).startswith("Scenario B")), None)
+        scen_man = next((x for x in active_scenarios if x.get("is_manual") or str(x.get("name", "")).startswith("Company Proposal")), None)
+
+        buy_lines: list[tuple[str, str]] = []
+        if scen_a and scen_b:
+            a_inv = float(scen_a.get("proposed_inv_kw", 0.0))
+            b_inv = float(scen_b.get("proposed_inv_kw", 0.0))
+            a_batt = float(scen_a.get("req_batt_kwh", 0.0))
+            b_batt = float(scen_b.get("req_batt_kwh", 0.0))
+            heavy_str = _summarize_heavy_loads_fa(heavy_loads)
+            heavy_clause = f" (به‌ویژه {heavy_str})" if heavy_str else ""
+            if b_inv > a_inv + 0.5 or b_batt > a_batt + 1.0:
+                buy_lines.append((
+                    "رابطه مستقیم بارهای مدار اضطراری با قیمت سیستم",
+                    f"وارد کردن تمام بارهای سنگین{heavy_clause} به مدار اضطراری، ظرفیت موردنیاز اینورتر را از {_fmt_fa(a_inv, 0)} به {_fmt_fa(b_inv, 0)} کیلووات و بانک باتری را از {_fmt_fa(a_batt, 0)} به {_fmt_fa(b_batt, 0)} کیلووات‌ساعت افزایش می‌دهد که مستقیماً هزینه خرید تجهیزات را بالا می‌برد.",
+                ))
+        if scen_man and scen_a:
+            m_inv = float(scen_man.get("proposed_inv_kw", 0.0))
+            m_batt = float(scen_man.get("req_batt_kwh", 0.0))
+            buy_lines.append((
+                "چرا «پیشنهاد اصلی شرکت ★» نقطه تعادل خرید است؟",
+                f"پکیج پیشنهادی ({_fmt_fa(m_inv, 0)} کیلووات اینورتر و {_fmt_fa(m_batt, 0)} کیلووات‌ساعت باتری) علاوه بر پوشش کامل بارهای ضروری، اجازه استفاده هم‌زمان از بخش عمده بارهای رفاهی (مانند کولرهای گازی) را در قطعی برق می‌دهد و با مدیریت ساده بار در لحظه استارت سنگین‌ترین موتور، از پرداخت هزینه اضافی گزینه حداکثری جلوگیری می‌کند.",
+            ))
         if ac_is_3p:
-            note_tbl = doc.add_table(rows=1, cols=1)
-            _set_table_rtl(note_tbl)
-            note_tbl.autofit = False
-            _set_table_borders(note_tbl, border_color=theme["callout_border"], sz="6")
-            nc = note_tbl.cell(0, 0)
-            nc.width = Cm(18.0)
-            _write_cell(
-                nc,
-                f"نکته کلیدی درباره انشعاب سه‌فاز و تعادل فازها: در اینورتر سه‌فاز {proposed_inv_kw:g} کیلووات با پشتیبانی نامتعادلی تا {phase_share_ratio * 100:.0f}٪، سقف توان هر فاز {ph_cap_max:.1f} کیلووات (متعادل {proposed_inv_kw / 3.0:.1f} کیلووات) است. توزیع متعادل مصرف‌کننده‌های سنگین (کولرهای گازی و پمپ‌ها) روی سه فاز R / S / T الزامی است تا از تریپ تک‌فاز در قطعی برق جلوگیری شود.",
-                font_name, size_pt=7.8, color=theme["text_dark"],
-                align=WD_ALIGN_PARAGRAPH.RIGHT, fill_hex=theme["callout_bg"], margins=(75, 75, 110, 110),
-            )
+            buy_lines.append((
+                "نکته اجرایی سه‌فاز و تعادل فازها",
+                f"در اینورتر سه‌فاز {_fmt_fa(proposed_inv_kw, 0)} کیلووات، سقف توان هر فاز در حالت نامتعادل تا {_fmt_fa(ph_cap_max, 1)} کیلووات (متعادل {_fmt_fa(proposed_inv_kw / 3.0, 1)} کیلووات) است؛ بنابراین توزیع متعادل کولرهای گازی و پمپ‌ها روی سه فاز هنگام نصب الزامی است.",
+            ))
+
+        if buy_lines:
+            buy_tbl = doc.add_table(rows=1, cols=1)
+            _set_table_rtl(buy_tbl)
+            buy_tbl.autofit = False
+            _set_table_borders(buy_tbl, border_color=theme["buy_border"], sz="6")
+            bc = buy_tbl.cell(0, 0)
+            bc.width = Cm(18.0)
+            _set_cell_shd(bc, theme["buy_bg"])
+            _set_cell_margins(bc, top=80, bottom=80, left=110, right=115)
+            bc.text = ""
+            if bc.paragraphs and bc.paragraphs[0].runs:
+                for _er in list(bc.paragraphs[0].runs):
+                    bc.paragraphs[0]._p.remove(_er._r)
+
+            p_bh = bc.paragraphs[0]
+            _set_para_rtl(p_bh, align=WD_ALIGN_PARAGRAPH.RIGHT, space_before=0, space_after=4)
+            _add_run(p_bh, "جمع‌بندی تصمیم‌گیری خرید (نکات کلیدی برای انتخاب نهایی کارفرما)", font_name=font_name, size_pt=8.8, bold=True, color=theme["text_navy"])
+
+            for lead_t, body_t in buy_lines:
+                pb = bc.add_paragraph()
+                _set_para_rtl(pb, align=WD_ALIGN_PARAGRAPH.RIGHT, space_before=1.5, space_after=2.0, line_spacing=1.18)
+                _add_run(pb, "•  ", font_name=font_name, size_pt=8.2, bold=True, color=theme["text_accent"])
+                _add_run(pb, f"{lead_t}: ", font_name=font_name, size_pt=8.0, bold=True, color=theme["text_navy"])
+                _add_run(pb, body_t, font_name=font_name, size_pt=7.9, bold=False, color=theme["text_dark"])
+
+    elif has_ups_only_table:
+        # Clean compact UPS comparison when system is Backup-Only without simultaneous_df
+        _add_section_heading(doc, "۲. مقایسه گزینه‌های برق اضطراری (UPS بدون پنل)", font_name, theme)
+        sec_num = 3
+        u_tbl = doc.add_table(rows=len(ups_results) + 1, cols=5)
+        _set_table_rtl(u_tbl)
+        u_tbl.autofit = False
+        _set_table_borders(u_tbl, border_color=theme["border"], sz="4")
+        _set_row_header(u_tbl.rows[0])
+        u_hdrs = ["گزینه UPS", "مدت پشتیبانی", "اینورتر پیشنهادی", "ظرفیت باتری", "سطح سرمایه‌گذاری نسبی"]
+        u_ws = [Cm(4.5), Cm(2.5), Cm(3.2), Cm(3.6), Cm(4.2)]
+        for ci, h in enumerate(u_hdrs):
+            u_tbl.cell(0, ci).width = u_ws[ci]
+            _write_cell(u_tbl.cell(0, ci), h, font_name, size_pt=8.0, bold=True, color=white_rgb, fill_hex=theme["primary"])
+        u_base = ups_results[0]
+        for ri, ur in enumerate(ups_results, start=1):
+            _set_row_cant_split(u_tbl.rows[ri])
+            bg = theme["zebra"] if ri % 2 == 1 else "FFFFFF"
+            vals = [
+                _localize_snippet(ur.get("name", "")),
+                f"{_fmt_fa(ur.get('storage_hours', 0), 0)} ساعت",
+                f"{_fmt_fa(ur.get('proposed_inv_kw', 0), 1)} کیلووات",
+                f"{_fmt_fa(ur.get('req_batt_kwh', 0), 1)} کیلووات‌ساعت",
+                _compute_relative_investment_label(ur, u_base),
+            ]
+            for ci, v in enumerate(vals):
+                u_tbl.cell(ri, ci).width = u_ws[ci]
+                _write_cell(
+                    u_tbl.cell(ri, ci), v, font_name, size_pt=7.8, bold=False,
+                    color=theme["text_dark"], align=WD_ALIGN_PARAGRAPH.RIGHT if ci == 0 else WD_ALIGN_PARAGRAPH.CENTER, fill_hex=bg,
+                )
+
+    # ==================== SCOPE OF SUPPLY & BUYER DELIVERABLES (BOTTOM OF PAGE 2) ====================
+    _add_section_heading(doc, f"{_fmt_fa(sec_num, 0)}. اقلام اصلی، خدمات اجرایی و نکات بهره‌برداری پکیج پیشنهادی", font_name, theme)
+    sec_num += 1
+
+    scope_rows = [
+        (
+            "تجهیزات اصلی تأمینی",
+            (
+                f"اینورتر مرکزی {_fmt_fa(proposed_inv_kw, 1)} کیلووات {phase_short}"
+                + (f"، بانک باتری لیتیومی {_fmt_fa(installed_kwh, 1)} کیلووات‌ساعت ({_fmt_fa(batt_voltage, 1)} ولت) با BMS هوشمند" if not is_no_batt else "")
+                + (f"، {_fmt_fa(installed_panels, 0)} عدد پنل {_fmt_fa(panel_watt, 0)} وات و {_fmt_fa(included_solar_cable_m, 0)} متر کابل خورشیدی استاندارد" if not is_no_pv else "")
+                + "."
+            ),
+        ),
+        (
+            "حفاظت و تابلو برق (BoS / ATS)",
+            "تابلوی حفاظتی DC/AC شامل فیوزها، برق‌گیرهای SPD، کلیدهای محافظ جان (RCD) و کلید انتقال خودکار ATS جهت سوئیچ ایمن و حفاظت تجهیزات ساختمان.",
+        ),
+        (
+            "خدمات نصب، راه‌اندازی و تحویل",
+            "طراحی نهایی، نصب و سیم‌بندی استاندارد، بالانس فازهای کنتورها، تست واقعی قطع برق (Blackout Test)، راه‌اندازی اپلیکیشن مانیتورینگ و آموزش کامل بهره‌برداری.",
+        ),
+        (
+            "پیش‌نیازها و نکات محل پروژه",
+            (
+                f"تأیید نهایی سازه نصب پنل (پرگولا یا تخت؛ فضای تقریبی {_fmt_fa(pergola_roof_m2, 0)} مترمربع) و مسیر کابل‌کشی در بازدید کارشناسی، و رعایت مدیریت بار در قطعی‌های طولانی‌مدت."
+                if (not is_no_pv and pergola_roof_m2 > 0)
+                else "هماهنگی فضای نصب اینورتر و بانک باتری در محیط دارای تهویه مناسب و بررسی مسیر کابل‌کشی تا تابلو برق اصلی در بازدید کارشناسی."
+            ),
+        ),
+    ]
+
+    sc_del_tbl = doc.add_table(rows=len(scope_rows), cols=2)
+    _set_table_rtl(sc_del_tbl)
+    sc_del_tbl.autofit = False
+    _set_table_borders(sc_del_tbl, border_color=theme["border"], sz="4")
+    for ri, (s_k, s_v) in enumerate(scope_rows):
+        _set_row_cant_split(sc_del_tbl.rows[ri])
+        sc_del_tbl.cell(ri, 0).width = Cm(4.4)
+        sc_del_tbl.cell(ri, 1).width = Cm(13.6)
+        _write_cell(
+            sc_del_tbl.cell(ri, 0), s_k, font_name, size_pt=8.0, bold=True,
+            color=theme["text_navy"], align=WD_ALIGN_PARAGRAPH.RIGHT,
+            fill_hex=theme["label_bg"], margins=(55, 55, 85, 95),
+        )
+        _write_cell(
+            sc_del_tbl.cell(ri, 1), s_v, font_name, size_pt=7.9, bold=False,
+            color=theme["text_dark"], align=WD_ALIGN_PARAGRAPH.RIGHT,
+            fill_hex="FFFFFF" if ri % 2 == 0 else theme["zebra"], margins=(55, 55, 85, 95),
+        )
 
     # ==================== PAGE 3: VISUAL CHARTS & OPTIONAL ENGINEERING APPENDIX ====================
     valid_charts = [b for b in (chart_scenario_png, chart_24h_png) if b]
@@ -1153,10 +1509,8 @@ def build_persian_proposal_docx(
     if has_charts_sec or include_appendix:
         doc.add_page_break()
 
-    sec_num = 4 if (include_scenarios and active_scenarios) else 2
-
     if has_charts_sec:
-        _add_section_heading(doc, f"{sec_num}. نمودارهای تحلیلی مقایسه سناریوها و تراز انرژی ۲۴ ساعته", font_name, theme)
+        _add_section_heading(doc, f"{_fmt_fa(sec_num, 0)}. نمودارهای تحلیلی مقایسه ظرفیت گزینه‌ها و تراز انرژی ۲۴ ساعته", font_name, theme)
         sec_num += 1
         n_ch = len(valid_charts)
         ch_tbl = doc.add_table(rows=1, cols=n_ch)
@@ -1176,7 +1530,7 @@ def build_persian_proposal_docx(
             pc.add_run().add_picture(BytesIO(png_b), width=Cm(pic_cm))
 
     if include_appendix:
-        _add_section_heading(doc, f"{sec_num}. پیوست مهندسی (کنتورها، استرینگ‌بندی MPPT، کابل‌کشی و حفاظت BoS)", font_name, theme)
+        _add_section_heading(doc, f"{_fmt_fa(sec_num, 0)}. پیوست مهندسی (کنتورها، استرینگ‌بندی MPPT، کابل‌کشی و حفاظت BoS)", font_name, theme)
 
         def _append_df_table(sub_title: str, df_in: pd.DataFrame | None, table_kind: str) -> None:
             if df_in is None or df_in.empty:
@@ -1189,7 +1543,7 @@ def build_persian_proposal_docx(
 
             p_sub = doc.add_paragraph()
             _set_para_rtl(p_sub, align=WD_ALIGN_PARAGRAPH.RIGHT, space_before=6, space_after=2)
-            _add_run(p_sub, sub_title, font_name=font_name, size_pt=8.9, bold=True, color=theme["text_navy"])
+            _add_run(p_sub, sub_title, font_name=font_name, size_pt=8.7, bold=True, color=theme["text_navy"])
 
             cols = list(df_loc.columns)
             tbl = doc.add_table(rows=len(df_loc) + 1, cols=len(cols))
@@ -1202,8 +1556,8 @@ def build_persian_proposal_docx(
             for ci, c_name in enumerate(cols):
                 tbl.cell(0, ci).width = col_w
                 _write_cell(
-                    tbl.cell(0, ci), str(c_name), font_name, size_pt=7.4, bold=True,
-                    color=white_rgb, fill_hex=theme["primary"], margins=(50, 50, 55, 55),
+                    tbl.cell(0, ci), str(c_name), font_name, size_pt=7.3, bold=True,
+                    color=white_rgb, fill_hex=theme["primary"], margins=(50, 50, 50, 50),
                 )
 
             for ri, (_, r_data) in enumerate(df_loc.iterrows(), start=1):
@@ -1213,23 +1567,23 @@ def build_persian_proposal_docx(
                     tbl.cell(ri, ci).width = col_w
                     _write_cell(
                         tbl.cell(ri, ci), str(r_data[c_name]), font_name, size_pt=7.2,
-                        bold=(ci == 0), color=theme["text_dark"],
+                        bold=False, color=theme["text_dark"],
                         align=WD_ALIGN_PARAGRAPH.RIGHT if ci == 0 else WD_ALIGN_PARAGRAPH.CENTER,
-                        fill_hex=bg, margins=(45, 45, 50, 50),
+                        fill_hex=bg, margins=(45, 45, 48, 48),
                     )
 
         sub_i = 1
         if meter_summary_df is not None and not meter_summary_df.empty:
-            _append_df_table(f"{sec_num}-{sub_i}. خلاصه کنتورها و تعادل سه‌فاز", meter_summary_df, "meter_summary")
+            _append_df_table(f"{_fmt_fa(sec_num, 0)}-{_fmt_fa(sub_i, 0)}. خلاصه کنتورها و تعادل سه‌فاز", meter_summary_df, "meter_summary")
             sub_i += 1
         if (not is_no_pv) and mppt_df is not None and not mppt_df.empty:
-            _append_df_table(f"{sec_num}-{sub_i}. آرایش استرینگ‌ها و کنترل پنجره ولتاژ MPPT", mppt_df, "mppt")
+            _append_df_table(f"{_fmt_fa(sec_num, 0)}-{_fmt_fa(sub_i, 0)}. آرایش استرینگ‌ها و کنترل پنجره ولتاژ MPPT", mppt_df, "mppt")
             sub_i += 1
         if cable_df is not None and not cable_df.empty:
-            _append_df_table(f"{sec_num}-{sub_i}. سایزینگ کابل‌های DC و AC و کنترل افت ولتاژ", cable_df, "cables")
+            _append_df_table(f"{_fmt_fa(sec_num, 0)}-{_fmt_fa(sub_i, 0)}. سایزینگ کابل‌های DC و AC و کنترل افت ولتاژ", cable_df, "cables")
             sub_i += 1
         if prot_df is not None and not prot_df.empty:
-            _append_df_table(f"{sec_num}-{sub_i}. تجهیزات حفاظتی تابلو (BoS)", prot_df, "protection")
+            _append_df_table(f"{_fmt_fa(sec_num, 0)}-{_fmt_fa(sub_i, 0)}. تجهیزات حفاظتی تابلو (BoS)", prot_df, "protection")
 
     out_buf = BytesIO()
     doc.save(out_buf)
